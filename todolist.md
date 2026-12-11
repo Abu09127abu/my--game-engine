@@ -37,6 +37,15 @@
 - ✅ **Playtest HUD:** Crosshair, controls help, pause/resume and return-to-editor
 - ✅ **NPC interaction prompt:** Press F near an enabled NPC to show its greeting
 - ✅ **Runtime pause behavior:** Player input and animation mixers pause/resume together
+- ✅ **GLB clip discovery:** Imported model and attached animation GLB clip names are listed
+- ✅ **Named animation timeline:** Custom animation names, start time, duration and playback speed
+- ✅ **Animation triggers:** Always, walking, jumping, timeline and script/manual triggers
+- ✅ **Script animation API:** Sandboxed scripts can call `engine.playAnimation("Walk")`
+- ✅ **Script sandbox hardening:** No eval permission, no network access, source-bound messages and bounded transforms
+- ✅ **Reusable PBR materials:** Project material library with base color, metalness, roughness and emissive glow
+- ✅ **Model material assignment:** PBR material can be shared and applied to imported GLB meshes
+- ✅ **AI PBR authoring:** AI can create safe material data and update the selected object's material
+- ✅ **AI response validation:** Geometry count, kinds, transforms, colors and material ranges are validated; generated code is not executed
 
 ## ⏳ পরের ধাপ
 
@@ -46,7 +55,7 @@
 - ☐ **Prompt preset library:** Horror, forest, hospital, FPS ও puzzle presets
 - ☐ **GLTF external texture support:** .gltf + .bin + texture bundle import
 - ✅ **Animation inspector upgrade:** speed slider, loop mode এবং enabled state
-- ☐ **Animation timeline:** Timeline, blend ও fade
+- ☐ **Animation blending:** Cross-fade controls and visual timeline editor
 - ☐ **Animation sequencer:** Keyframe timeline ও clip transition graph
 - ☐ **Bone visualization:** Skeleton gizmo ও joint selection
 - ✅ **Character controller:** WASD movement এবং configurable speed/jump
@@ -59,7 +68,7 @@
 - ☐ **Dialogue graph editor:** Branching conversation nodes
 - ☐ **Inventory and loot:** Item, drag/drop, crafting ও weight
 - ☐ **Save / load runtime:** Checkpoints, JSON export এবং player state
-- ☐ **PBR materials:** Roughness, metalness, normal, emissive ও texture maps
+- ☐ **Advanced PBR textures:** Normal maps, image textures, UV controls ও texture painting
 - ☐ **Post-processing:** Fog, bloom, vignette, film grain, color grading ও SSAO
 - ☐ **Volumetric atmosphere:** Dynamic fog, rain, thunder এবং flickering lights
 - ☐ **Lighting presets:** Horror, cinematic, day/night cycle ও shadow quality
@@ -68,7 +77,8 @@
 - ☐ **Audio engine:** Spatial audio, footsteps, ambience এবং mixer
 - ☐ **Terrain system:** Heightmaps, biome painting এবং water
 - ☐ **World streaming:** Chunk loading/unloading এবং large open-world support
-- ☐ **Scripting system:** Visual nodes এবং JavaScript sandbox
+- ✅ **Scripting foundation:** JavaScript sandbox and animation API
+- ☐ **Visual scripting:** Node graph editor
 - ☐ **Asset library:** Searchable local/remote asset browser
 - ☐ **Prefab system:** Save/reuse composite objects
 - ☐ **Scene version history:** Snapshot, restore এবং change timeline

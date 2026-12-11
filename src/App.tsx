@@ -343,6 +343,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   const modelInputRef = useRef<HTMLInputElement>(null);
   const animationInputRef = useRef<HTMLInputElement>(null);
   const selectedObject = project.scene.find((object) => object.id === selection) ?? null;
+  const selectedMaterial = selectedObject?.materialId ? project.materials?.find((material) => material.id === selectedObject.materialId) ?? null : null;
   const playerObject = project.scene.find((object) => object.components?.some((component) => component.kind === "character-controller" && component.enabled));
 
   useEffect(() => {
@@ -398,16 +399,22 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      const object = {
-        ...initialObject("model", project.scene.filter((item) => item.kind === "model").length),
-        name: file.name.replace(/\.(glb|gltf)$/i, ""),
-        modelName: file.name,
-        modelUrl: String(reader.result),
-        animations: [],
-      };
-      onChange({ ...project, scene: [...project.scene, object] });
-      setSelection(object.id);
-      onNotice(`Imported ${file.name}`);
+      const url = String(reader.result);
+      new GLTFLoader().load(url, (gltf) => {
+        const object = {
+          ...initialObject("model", project.scene.filter((item) => item.kind === "model").length),
+          name: file.name.replace(/\.(glb|gltf)$/i, ""),
+          modelName: file.name,
+          modelUrl: url,
+          animationClipNames: gltf.animations.map((clip) => clip.name),
+          animations: [],
+        };
+        onChange({ ...project, scene: [...project.scene, object] });
+        setSelection(object.id);
+        onNotice(`Imported ${file.name} · ${gltf.animations.length} animation clip(s)`);
+      }, undefined, (error) => {
+        onNotice(`Could not load 3D model: ${error.message}`);
+      });
     };
     reader.onerror = () => onNotice("Could not read the selected model.");
     reader.readAsDataURL(file);
@@ -499,7 +506,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
       ...(kind === "camera" ? { cameraMode: "tps", speed: 4 } : {}),
       ...(kind === "health" ? { health: 100, maxHealth: 100 } : {}),
       ...(kind === "audio" ? { volume: 0.8 } : {}),
-      ...(kind === "script" ? { script: { enabled: true, name: "PlayerController", code: "// Safe sandbox API\n// Messages can set object transform through the engine runtime.\nupdate = (dt, controls) => {\n  // Example: controls.w, controls.a, controls.s, controls.d\n};" } } : {}),
+      ...(kind === "script" ? { script: { enabled: true, name: "PlayerController", code: "// Safe sandbox API. Replace Walk/Jump with your GLB clip names.\nupdate = (dt, controls, engine) => {\n  if (controls.w) engine.playAnimation(\"Walk\");\n  if (controls.space) engine.playAnimation(\"Jump\");\n};" } } : {}),
     };
     changeObject(selectedObject.id, { components: [...(selectedObject.components ?? []), component] });
     setComponentMenu(false);
@@ -519,12 +526,15 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
         `${object.name} (${object.kind}) at ${object.position.join(",")}`,
       ).join("; ");
       const selectedContext = selectedObject
-        ? `Selected object: ${selectedObject.name}; type: ${selectedObject.kind}; model file: ${selectedObject.modelName ?? "none"}; position: ${selectedObject.position.join(",")};`
+        ? `Selected object: ${selectedObject.name}; type: ${selectedObject.kind}; model file: ${selectedObject.modelName ?? "none"}; available animation clips: ${(selectedObject.animationClipNames ?? []).join(", ") || "none"}; assigned material: ${selectedMaterial?.name ?? "default"}; available shared materials: ${(project.materials ?? []).map((material) => material.name).join(", ") || "none"}; position: ${selectedObject.position.join(",")};`
         : "No object is selected.";
       const result = await askGemini(geminiKey.trim(), geminiModel, prompt, aiMessages, `${sceneSummary}\n${selectedContext}`);
       setAiMessages((messages) => [...messages, { role: "assistant", content: result.reply }]);
-      if (result.sceneObjects?.length) {
-        const generated = result.sceneObjects.map((item, index): SceneObject => ({
+      const generatedMaterials: PBRMaterial[] = [];
+      const generated = (result.sceneObjects ?? []).map((item, index): SceneObject => {
+        const materialId = item.material ? crypto.randomUUID() : undefined;
+        if (item.material && materialId) generatedMaterials.push({ id: materialId, ...item.material });
+        return {
           id: crypto.randomUUID(),
           name: item.name || `AI Object ${index + 1}`,
           kind: item.kind,
@@ -533,8 +543,31 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
           scale: item.scale,
           color: item.color,
           visible: item.visible,
-        }));
-        onChange({ ...project, scene: [...project.scene, ...generated] });
+          materialId,
+        };
+      });
+      const nextMaterials = [...(project.materials ?? []), ...generatedMaterials];
+      let nextScene = [...project.scene, ...generated];
+      if (result.selectedMaterial) {
+        const selectedMaterialIndex = selectedObject?.materialId
+          ? nextMaterials.findIndex((material) => material.id === selectedObject.materialId)
+          : -1;
+        if (selectedMaterialIndex >= 0) {
+          nextMaterials[selectedMaterialIndex] = { ...nextMaterials[selectedMaterialIndex], ...result.selectedMaterial };
+        } else {
+          const createdMaterial: PBRMaterial = { id: crypto.randomUUID(), ...result.selectedMaterial };
+          nextMaterials.push(createdMaterial);
+          if (selectedObject) {
+            nextScene = nextScene.map((object) => object.id === selectedObject.id ? { ...object, materialId: createdMaterial.id } : object);
+          }
+        }
+      }
+      if (generated.length || generatedMaterials.length || result.selectedMaterial) {
+        onChange({
+          ...project,
+          scene: nextScene,
+          materials: nextMaterials,
+        });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Gemini request failed.";
@@ -582,6 +615,7 @@ Knowledge: ${npc.knowledge}`,
       <main className="game-preview">
         <ThreeViewport
           sceneObjects={project.scene}
+          materials={project.materials}
           selection={playerObject?.id ?? null}
           mode={transformMode}
           playing={!previewPaused}
@@ -656,7 +690,7 @@ Knowledge: ${npc.knowledge}`,
         </aside>
         <section className="viewport-panel">
           <div className="viewport-label"><span><Grid2X2 size={13} /> PERSPECTIVE</span><span>SHADING: LIT</span></div>
-          <ThreeViewport sceneObjects={project.scene} selection={selection} mode={transformMode} playing={playing} cameraConfig={project.camera} onSelect={setSelection} onTransform={(id, transform) => {
+          <ThreeViewport sceneObjects={project.scene} materials={project.materials} selection={selection} mode={transformMode} playing={playing} cameraConfig={project.camera} onSelect={setSelection} onTransform={(id, transform) => {
             const scene = project.scene.map((object) => object.id === id ? { ...object, ...transform } : object);
             onChange({ ...project, scene });
           }} />
@@ -681,7 +715,7 @@ Knowledge: ${npc.knowledge}`,
             <span>{selectedObject ? `Selected: ${selectedObject.name}${selectedObject.modelName ? ` · ${selectedObject.modelName}` : ""}` : "No 3D object selected"}</span>
           </div>
           <div className="ai-messages">
-            {aiMessages.length === 0 ? <div className="ai-empty"><WandSparkles size={20} /><b>Build with Gemini</b><span>Try: “Add a cabin, 6 pine trees, fog, and red lights.”</span></div> :
+            {aiMessages.length === 0 ? <div className="ai-empty"><WandSparkles size={20} /><b>Build with Gemini</b><span>Ask for scene objects or a PBR material on the selected object. Generated code is never auto-run.</span></div> :
               aiMessages.map((message, index) => <div key={index} className={`ai-message ai-message-${message.role}`}><span>{message.role === "assistant" ? "GEMINI" : "YOU"}</span><p>{message.content}</p></div>)}
           </div>
           <form className="ai-compose" onSubmit={(event) => { event.preventDefault(); void runGemini(); }}>
@@ -715,46 +749,84 @@ Knowledge: ${npc.knowledge}`,
               })}
             </InspectorSection>
             <InspectorSection title="Mesh Renderer" icon={<Triangle size={13} />}>
-              <label className="property-row"><span>Material color</span><input className="color-input" type="color" value={selectedObject.color} onChange={(event) => changeObject(selectedObject.id, { color: event.target.value })} /></label>
+              <label className="property-row"><span>Object tint</span><input className="color-input" type="color" value={selectedObject.color} disabled={!!selectedMaterial} onChange={(event) => changeObject(selectedObject.id, { color: event.target.value })} /></label>
               <label className="property-row"><span>Visible</span><input type="checkbox" checked={selectedObject.visible} onChange={(event) => changeObject(selectedObject.id, { visible: event.target.checked })} /></label>
+            </InspectorSection>
+            <InspectorSection title="PBR Materials" icon={<Sparkles size={13} />}>
+              <label className="component-field"><span>Assigned material</span><select value={selectedObject.materialId ?? ""} onChange={(event) => changeObject(selectedObject.id, { materialId: event.target.value || undefined })}>
+                <option value="">Default material</option>
+                {(project.materials ?? []).map((material) => <option key={material.id} value={material.id}>{material.name}</option>)}
+              </select></label>
+              <button className="add-animation-button" onClick={createPbrMaterial}><Plus size={13} /> Create &amp; assign material</button>
+              {selectedMaterial && <>
+                <label className="material-name-field"><span>Material name</span><input value={selectedMaterial.name} onChange={(event) => changeMaterial(selectedMaterial.id, { name: event.target.value })} /></label>
+                <label className="property-row"><span>Base color</span><input className="color-input" type="color" value={selectedMaterial.color} onChange={(event) => changeMaterial(selectedMaterial.id, { color: event.target.value })} /></label>
+                <label className="material-slider"><span>Metalness <b>{selectedMaterial.metalness.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.01" value={selectedMaterial.metalness} onChange={(event) => changeMaterial(selectedMaterial.id, { metalness: Number(event.target.value) })} /></label>
+                <label className="material-slider"><span>Roughness <b>{selectedMaterial.roughness.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.01" value={selectedMaterial.roughness} onChange={(event) => changeMaterial(selectedMaterial.id, { roughness: Number(event.target.value) })} /></label>
+                <label className="property-row"><span>Emissive</span><input className="color-input" type="color" value={selectedMaterial.emissive} onChange={(event) => changeMaterial(selectedMaterial.id, { emissive: event.target.value })} /></label>
+                <label className="material-slider"><span>Glow <b>{selectedMaterial.emissiveIntensity.toFixed(1)}</b></span><input type="range" min="0" max="5" step="0.1" value={selectedMaterial.emissiveIntensity} onChange={(event) => changeMaterial(selectedMaterial.id, { emissiveIntensity: Number(event.target.value) })} /></label>
+              </>}
             </InspectorSection>
             {selectedObject.kind === "model" && <InspectorSection title="Model Animations" icon={<Play size={13} />}>
               <div className="model-file-row"><span>{selectedObject.modelName || "No model imported"}</span></div>
               <div className="model-file-row animation-source"><span>{selectedObject.animationFileName || "No separate animation GLB"}</span><button onClick={() => animationInputRef.current?.click()}><Plus size={12} /> Attach GLB</button></div>
+              <datalist id={`animation-clips-${selectedObject.id}`}>
+                {(selectedObject.animationClipNames ?? []).map((clipName) => <option key={clipName} value={clipName} />)}
+              </datalist>
               <input ref={animationInputRef} type="file" accept=".glb" hidden onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (file) importAnimationFile(file);
                 event.target.value = "";
               }} />
-              {(selectedObject.animations ?? []).map((animation) => <div className="animation-row" key={animation.id}>
-                <input value={animation.name} aria-label="Animation name" onChange={(event) => {
-                  const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, name: event.target.value } : item);
-                  changeObject(selectedObject.id, { animations });
-                }} />
-                <input value={animation.clipName} aria-label="Animation clip name" onChange={(event) => {
+              {(selectedObject.animations ?? []).map((animation) => <div className="animation-clip-card" key={animation.id}>
+                <div className="animation-clip-head">
+                  <input value={animation.name} aria-label="Animation display name" placeholder="Animation name" onChange={(event) => {
+                    const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, name: event.target.value } : item);
+                    changeObject(selectedObject.id, { animations });
+                  }} />
+                  <button title="Remove animation" onClick={() => changeObject(selectedObject.id, { animations: (selectedObject.animations ?? []).filter((item) => item.id !== animation.id) })}><Trash2 size={12} /></button>
+                </div>
+                <label className="animation-config-field"><span>GLB clip</span><input list={`animation-clips-${selectedObject.id}`} value={animation.clipName} onChange={(event) => {
                   const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, clipName: event.target.value } : item);
                   changeObject(selectedObject.id, { animations });
-                }} />
-                <label title="Loop"><input type="checkbox" checked={animation.loop} onChange={(event) => {
+                }} /></label>
+                <div className="animation-config-grid">
+                  <label><span>Trigger</span><select value={animation.trigger ?? "always"} onChange={(event) => {
+                    const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, trigger: event.target.value as ModelAnimation["trigger"] } : item);
+                    changeObject(selectedObject.id, { animations });
+                  }}><option value="always">Always</option><option value="walk">Walking</option><option value="jump">Jumping</option><option value="timer">Timeline</option><option value="manual">Script/manual</option></select></label>
+                  <label><span>Start (s)</span><input type="number" min="0" step="0.1" value={animation.startTime ?? 0} onChange={(event) => {
+                    const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, startTime: Math.max(0, Number(event.target.value)) } : item);
+                    changeObject(selectedObject.id, { animations });
+                  }} /></label>
+                  <label><span>Length (s, 0 = full)</span><input type="number" min="0" step="0.1" value={animation.duration ?? 0} onChange={(event) => {
+                    const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, duration: Math.max(0, Number(event.target.value)) } : item);
+                    changeObject(selectedObject.id, { animations });
+                  }} /></label>
+                  <label><span>Speed</span><input type="number" min="0.05" max="5" step="0.05" value={animation.speed} onChange={(event) => {
+                    const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, speed: Math.max(0.05, Number(event.target.value)) } : item);
+                    changeObject(selectedObject.id, { animations });
+                  }} /></label>
+                </div>
+                <div className="animation-clip-options"><label><input type="checkbox" checked={animation.loop} onChange={(event) => {
                   const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, loop: event.target.checked } : item);
                   changeObject(selectedObject.id, { animations });
-                }} /></label>
-                <input className="animation-speed" type="number" min="0.05" max="5" step="0.05" value={animation.speed} aria-label="Animation speed" onChange={(event) => {
-                  const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, speed: Number(event.target.value) } : item);
-                  changeObject(selectedObject.id, { animations });
-                }} />
-                <label title="Enabled"><input type="checkbox" checked={animation.enabled} onChange={(event) => {
+                }} /> Loop</label><label><input type="checkbox" checked={animation.enabled} onChange={(event) => {
                   const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, enabled: event.target.checked } : item);
                   changeObject(selectedObject.id, { animations });
-                }} /></label>
-                <button title="Remove animation" onClick={() => changeObject(selectedObject.id, { animations: (selectedObject.animations ?? []).filter((item) => item.id !== animation.id) })}><X size={12} /></button>
+                }} /> Enabled</label></div>
               </div>)}
-              <button className="add-animation-button" onClick={() => {
-                const clipName = window.prompt("GLTF animation clip name");
-                if (!clipName?.trim()) return;
-                const animation: ModelAnimation = { id: crypto.randomUUID(), name: clipName.trim(), clipName: clipName.trim(), loop: true, speed: 1, enabled: true };
-                changeObject(selectedObject.id, { animations: [...(selectedObject.animations ?? []), animation] });
-              }}><Plus size={13} /> Add animation</button>
+              <div className="animation-draft">
+                <b>NEW TIMELINE CLIP</b>
+                <input value={animationNameDraft} onChange={(event) => setAnimationNameDraft(event.target.value)} placeholder="Display name, e.g. Walk" />
+                <input list={`animation-clips-${selectedObject.id}`} value={animationClipDraft} onChange={(event) => setAnimationClipDraft(event.target.value)} placeholder="Choose GLB clip name" />
+                <div className="animation-config-grid">
+                  <label><span>Trigger</span><select value={animationTriggerDraft} onChange={(event) => setAnimationTriggerDraft(event.target.value as ModelAnimation["trigger"])}><option value="always">Always</option><option value="walk">Walking</option><option value="jump">Jumping</option><option value="timer">Timeline</option><option value="manual">Script/manual</option></select></label>
+                  <label><span>Start (s)</span><input type="number" min="0" step="0.1" value={animationStartDraft} onChange={(event) => setAnimationStartDraft(Number(event.target.value))} /></label>
+                  <label><span>Length (s)</span><input type="number" min="0" step="0.1" value={animationDurationDraft} onChange={(event) => setAnimationDurationDraft(Number(event.target.value))} /></label>
+                </div>
+                <button className="add-animation-button" onClick={addAnimationClip}><Plus size={13} /> Add named animation</button>
+              </div>
             </InspectorSection>}
             <InspectorSection title="Gemini NPC AI" icon={<Bot size={13} />}>
               <label className="property-row"><span>Enable NPC AI</span><input type="checkbox" checked={selectedObject.npcAi?.enabled ?? false} onChange={(event) => changeObject(selectedObject.id, {
@@ -826,14 +898,15 @@ function InspectorSection({ title, icon, children }: { title: string; icon: Reac
   return <section className="inspector-section"><div className="inspector-section-title"><ChevronDown size={13} />{icon}<span>{title}</span><MoreHorizontal size={14} /></div>{children}</section>;
 }
 
-function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = false, cameraConfig, onSelect, onInteract, onTransform }: {
-  sceneObjects: SceneObject[]; selection: string | null; mode: TransformMode; playing: boolean; gamePreview?: boolean; cameraConfig?: CameraConfig; onSelect: (id: string | null) => void; onInteract?: (text: string) => void;
+function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing, gamePreview = false, cameraConfig, onSelect, onInteract, onTransform }: {
+  sceneObjects: SceneObject[]; materials?: PBRMaterial[]; selection: string | null; mode: TransformMode; playing: boolean; gamePreview?: boolean; cameraConfig?: CameraConfig; onSelect: (id: string | null) => void; onInteract?: (text: string) => void;
   onTransform: (id: string, transform: Pick<SceneObject, "position" | "rotation" | "scale">) => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const apiRef = useRef<{ scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer; controls: OrbitControls; transform: TransformControls; objects: Map<string, THREE.Object3D>; mixers: Map<string, THREE.AnimationMixer>; modelUrls: Map<string, string>; animationUrls: Map<string, string>; loadingModels: Set<string>; physicsVelocity: Map<string, THREE.Vector3>; scriptFrames: Map<string, HTMLIFrameElement> } | null>(null);
-  const latestRef = useRef({ onSelect, onTransform, onInteract, sceneObjects, playing, cameraConfig, gamePreview, selection });
-  latestRef.current = { onSelect, onTransform, onInteract, sceneObjects, playing, cameraConfig, gamePreview, selection };
+  const [assetRevision, setAssetRevision] = useState(0);
+  const apiRef = useRef<{ scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer; controls: OrbitControls; transform: TransformControls; objects: Map<string, THREE.Object3D>; mixers: Map<string, THREE.AnimationMixer>; modelUrls: Map<string, string>; animationUrls: Map<string, string>; loadingModels: Set<string>; physicsVelocity: Map<string, THREE.Vector3>; animationStates: Map<string, boolean>; scriptFrames: Map<string, HTMLIFrameElement> } | null>(null);
+  const latestRef = useRef({ onSelect, onTransform, onInteract, onNotice, sceneObjects, materials, playing, cameraConfig, gamePreview, selection });
+  latestRef.current = { onSelect, onTransform, onInteract, onNotice, sceneObjects, materials, playing, cameraConfig, gamePreview, selection };
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -881,8 +954,9 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
     const animationUrls = new Map<string, string>();
     const loadingModels = new Set<string>();
     const physicsVelocity = new Map<string, THREE.Vector3>();
+    const animationStates = new Map<string, boolean>();
     const scriptFrames = new Map<string, HTMLIFrameElement>();
-    apiRef.current = { scene, camera, renderer, controls, transform, objects, mixers, modelUrls, animationUrls, loadingModels, physicsVelocity, scriptFrames };
+    apiRef.current = { scene, camera, renderer, controls, transform, objects, mixers, modelUrls, animationUrls, loadingModels, physicsVelocity, animationStates, scriptFrames };
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -924,6 +998,7 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
     window.addEventListener("blur", clearKeys);
     let cameraYaw = 0;
     let cameraPitch = 0;
+    let previewElapsed = 0;
     const mouseMove = (event: MouseEvent) => {
       if (!latestRef.current.gamePreview || document.pointerLockElement !== renderer.domElement) return;
       if (latestRef.current.cameraConfig?.mode === "topdown") return;
@@ -933,13 +1008,34 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
     };
     document.addEventListener("mousemove", mouseMove);
     const scriptMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; objectId?: string; position?: number[]; rotation?: number[]; scale?: number[] };
-      if (data?.type !== "ironcat-script" || !data.objectId) return;
+      const data = event.data as { type?: string; objectId?: string; position?: number[]; rotation?: number[]; scale?: number[]; clipName?: string };
+      const sourceFrame = Array.from(scriptFrames.entries()).find(([, frame]) => frame.contentWindow === event.source);
+      const sourceObjectId = sourceFrame?.[0].split(":")[0];
+      if (!data?.objectId || sourceObjectId !== data.objectId) return;
+      if (data.type === "ironcat-script-error") {
+        latestRef.current.onNotice(`Script error on ${data.objectId}: ${String((event.data as { message?: string }).message ?? "unknown error").slice(0, 300)}`);
+        return;
+      }
+      if (data.type === "ironcat-script-play-animation" && data.clipName) {
+        const mixer = mixers.get(data.objectId);
+        const object = objects.get(data.objectId);
+        const clips = object?.userData.animationClips as THREE.AnimationClip[] | undefined;
+        const modelAnimations = latestRef.current.sceneObjects.find((item) => item.id === data.objectId)?.animations ?? [];
+        const selectedAnimation = modelAnimations.find((animation) => animation.name === data.clipName || animation.clipName === data.clipName);
+        const clipName = selectedAnimation?.clipName ?? data.clipName;
+        const clip = clips?.find((candidate) => candidate.name === clipName);
+        const action = mixer && clip ? mixer.clipAction(clip) : undefined;
+        if (action && !action.isRunning()) action.reset().setLoop(THREE.LoopRepeat, Infinity).play();
+        return;
+      }
+      if (data.type !== "ironcat-script") return;
       const runtimeObject = objects.get(data.objectId);
       if (!runtimeObject) return;
-      if (Array.isArray(data.position) && data.position.length === 3 && data.position.every(Number.isFinite)) runtimeObject.position.set(data.position[0], data.position[1], data.position[2]);
-      if (Array.isArray(data.rotation) && data.rotation.length === 3 && data.rotation.every(Number.isFinite)) runtimeObject.rotation.set(data.rotation[0], data.rotation[1], data.rotation[2]);
-      if (Array.isArray(data.scale) && data.scale.length === 3 && data.scale.every(Number.isFinite)) runtimeObject.scale.set(data.scale[0], data.scale[1], data.scale[2]);
+      const boundedVector = (value: number[] | undefined, minimum: number, maximum: number) =>
+        Array.isArray(value) && value.length === 3 && value.every((part) => Number.isFinite(part) && part >= minimum && part <= maximum);
+      if (boundedVector(data.position, -10000, 10000)) runtimeObject.position.set(data.position[0], data.position[1], data.position[2]);
+      if (boundedVector(data.rotation, -Math.PI * 200, Math.PI * 200)) runtimeObject.rotation.set(data.rotation[0], data.rotation[1], data.rotation[2]);
+      if (boundedVector(data.scale, 0.001, 1000)) runtimeObject.scale.set(data.scale[0], data.scale[1], data.scale[2]);
     };
     window.addEventListener("message", scriptMessage);
     let frame = 0;
@@ -947,6 +1043,7 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
     const render = () => {
       frame = requestAnimationFrame(render);
       const delta = clock.getDelta();
+      if (latestRef.current.gamePreview && latestRef.current.playing) previewElapsed += delta;
       if (latestRef.current.playing) {
         const runtimeObjects = latestRef.current.sceneObjects;
         const playerId = runtimeObjects.find((item) => item.components?.some((component) => component.kind === "character-controller" && component.enabled))?.id
@@ -1000,6 +1097,43 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
               if (Math.abs(velocity.y) < 0.08) velocity.y = 0;
             }
             physicsVelocity.set(item.id, velocity);
+          }
+        }
+        if (latestRef.current.gamePreview) {
+          for (const item of runtimeObjects) {
+            if (item.kind !== "model") continue;
+            const object = objects.get(item.id);
+            const mixer = mixers.get(item.id);
+            const clips = object?.userData.animationClips as THREE.AnimationClip[] | undefined;
+            if (!object || !mixer || !clips) continue;
+            const walking = keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD");
+            const jumping = keys.has("Space");
+            for (const animation of item.animations ?? []) {
+              const actionKey = `${item.id}:${animation.id}`;
+              const startTime = Math.max(0, animation.startTime ?? 0);
+              const duration = Math.max(0, animation.duration ?? 0);
+              const withinTimeline = previewElapsed >= startTime && (duration === 0 || previewElapsed < startTime + duration);
+              const triggered = animation.trigger === "walk" ? walking
+                : animation.trigger === "jump" ? jumping
+                  : animation.trigger === "manual" ? false
+                    : withinTimeline;
+              const active = animation.enabled && triggered && withinTimeline;
+              const wasActive = animationStates.get(actionKey) ?? false;
+              const clip = clips.find((candidate) => candidate.name === animation.clipName);
+              if (!clip) continue;
+              const action = mixer.clipAction(clip);
+              if (active && !wasActive) {
+                action.reset();
+                action.setLoop(animation.loop ? THREE.LoopRepeat : THREE.LoopOnce, animation.loop ? Infinity : 1);
+                action.clampWhenFinished = !animation.loop;
+                action.fadeIn(0.15);
+                action.play();
+              } else if (!active && wasActive) {
+                action.fadeOut(0.15);
+              }
+              if (active) action.timeScale = THREE.MathUtils.clamp(animation.speed || 1, 0.05, 5);
+              animationStates.set(actionKey, active);
+            }
           }
         }
         if (latestRef.current.gamePreview && playerId === PREVIEW_PLAYER_ID) {
@@ -1136,6 +1270,10 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
         api.modelUrls.delete(id);
         api.animationUrls.delete(id);
         api.loadingModels.delete(id);
+        api.loadingModels.delete(`${id}:animation`);
+        for (const key of api.animationStates.keys()) {
+          if (key.startsWith(`${id}:`)) api.animationStates.delete(key);
+        }
         api.scriptFrames.get(id)?.remove();
         api.scriptFrames.delete(id);
       }
@@ -1149,6 +1287,17 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
           const loader = new GLTFLoader();
           loader.load(item.modelUrl, (gltf) => {
             api.loadingModels.delete(item.id);
+            const currentItem = latestRef.current.sceneObjects.find((candidate) => candidate.id === item.id);
+            if (apiRef.current !== api || !currentItem || currentItem.modelUrl !== item.modelUrl) {
+              gltf.scene.traverse((child) => {
+                if (child instanceof THREE.Mesh) {
+                  child.geometry.dispose();
+                  const loadedMaterials = Array.isArray(child.material) ? child.material : [child.material];
+                  loadedMaterials.forEach((material) => material.dispose());
+                }
+              });
+              return;
+            }
             const group = gltf.scene;
             group.userData.objectId = item.id;
             group.traverse((child) => {
@@ -1159,22 +1308,46 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
             });
             objects.set(item.id, group);
             scene.add(group);
+            group.name = currentItem.name;
+            group.position.set(...currentItem.position);
+            group.rotation.set(...currentItem.rotation);
+            group.scale.set(...currentItem.scale);
+            group.visible = currentItem.visible;
+            if (currentItem.parentId) {
+              const parent = objects.get(currentItem.parentId);
+              if (parent) parent.add(group);
+            }
             const mixer = new THREE.AnimationMixer(group);
             api.mixers.set(item.id, mixer);
             const applyAnimationClips = (clips: THREE.AnimationClip[]) => {
               group.userData.animationClips = clips;
-              group.userData.animationSignature = "";
             };
             applyAnimationClips(gltf.animations);
             if (item.animationFileUrl) {
+              api.animationUrls.set(item.id, item.animationFileUrl);
               void fetch(item.animationFileUrl).then((response) => response.arrayBuffer()).then((buffer) => {
                 loader.parse(buffer, "", (animationGltf) => {
+                  const currentItem = latestRef.current.sceneObjects.find((candidate) => candidate.id === item.id);
+                  if (apiRef.current !== api) return;
+                  if (currentItem?.animationFileUrl !== item.animationFileUrl) {
+                    api.animationUrls.delete(item.id);
+                    setAssetRevision((revision) => revision + 1);
+                    return;
+                  }
                   applyAnimationClips([...gltf.animations, ...animationGltf.animations]);
-                }, () => undefined);
-              }).catch(() => undefined);
+                }, (error) => {
+                  api.animationUrls.delete(item.id);
+                  if (apiRef.current === api) latestRef.current.onNotice(`Could not load attached animation GLB: ${error.message}`);
+                });
+              }).catch((error: unknown) => {
+                api.animationUrls.delete(item.id);
+                if (apiRef.current === api) latestRef.current.onNotice(`Could not load attached animation GLB: ${error instanceof Error ? error.message : "unknown error"}`);
+              });
             }
-          }, undefined, () => {
+            setAssetRevision((revision) => revision + 1);
+          }, undefined, (error) => {
             api.loadingModels.delete(item.id);
+            if (apiRef.current === api) latestRef.current.onNotice(`Could not load model "${item.modelName ?? item.name}": ${error.message}`);
           });
         }
       } else if (!object) {
@@ -1210,27 +1383,45 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
         scene.add(object);
       }
       if (item.kind === "model") {
-        const mixer = api.mixers.get(item.id);
-        const clips = object.userData.animationClips as THREE.AnimationClip[] | undefined;
-        if (mixer && clips) {
-          const signature = JSON.stringify(item.animations ?? []);
-          if (object.userData.animationSignature !== signature) {
-            object.userData.animationSignature = signature;
-            mixer.stopAllAction();
-            for (const animation of item.animations ?? []) {
-              const clip = clips.find((candidate) => candidate.name === animation.clipName);
-              if (clip && animation.enabled) {
-                const action = mixer.clipAction(clip);
-                action.setLoop(animation.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-                action.timeScale = animation.speed;
-                action.play();
+        const externalAnimationUrl = item.animationFileUrl;
+        const animationLoadId = `${item.id}:animation`;
+        if (externalAnimationUrl && api.animationUrls.get(item.id) !== externalAnimationUrl && !api.loadingModels.has(animationLoadId)) {
+          api.loadingModels.add(animationLoadId);
+          const loader = new GLTFLoader();
+          loader.load(externalAnimationUrl, (animationGltf) => {
+            api.loadingModels.delete(animationLoadId);
+            const currentItem = latestRef.current.sceneObjects.find((candidate) => candidate.id === item.id);
+            if (apiRef.current !== api || objects.get(item.id) !== object) return;
+            if (currentItem?.animationFileUrl !== externalAnimationUrl) {
+              setAssetRevision((revision) => revision + 1);
+              return;
+            }
+            const existing = object.userData.animationClips as THREE.AnimationClip[] | undefined;
+            object.userData.animationClips = [...(existing ?? []), ...animationGltf.animations];
+            api.animationUrls.set(item.id, externalAnimationUrl);
+            setAssetRevision((revision) => revision + 1);
+          }, undefined, (error) => {
+            api.loadingModels.delete(animationLoadId);
+            if (apiRef.current === api) latestRef.current.onNotice(`Could not load attached animation file: ${error.message}`);
+          });
+        }
+      }
+      object.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          const assignedMaterial = latestRef.current.materials.find((material) => material.id === item.materialId);
+          const meshMaterials = Array.isArray(child.material) ? child.material : [child.material];
+          for (const meshMaterial of meshMaterials) {
+            if (meshMaterial instanceof THREE.MeshStandardMaterial) {
+              meshMaterial.color.set(assignedMaterial?.color ?? item.color);
+              if (assignedMaterial) {
+                meshMaterial.metalness = assignedMaterial.metalness;
+                meshMaterial.roughness = assignedMaterial.roughness;
+                meshMaterial.emissive.set(assignedMaterial.emissive);
+                meshMaterial.emissiveIntensity = assignedMaterial.emissiveIntensity;
               }
             }
           }
         }
-      }
-      object.traverse((child) => {
-        if (child instanceof THREE.Mesh) (child.material as THREE.MeshStandardMaterial).color?.set(item.color);
       });
       const scripts = (item.components ?? []).filter((component) => component.kind === "script" && component.enabled && component.script?.enabled);
       for (const component of scripts) {
@@ -1243,22 +1434,22 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = f
           frame.dataset.signature = signature;
           frame.sandbox.add("allow-scripts");
           frame.style.display = "none";
+          const safeScript = script.code.replace(/<\/script/gi, "<\\/script");
           frame.srcdoc = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; media-src 'none';"></head><body><script>
+window.addEventListener("error",(event)=>parent.postMessage({type:"ironcat-script-error",objectId:${JSON.stringify(item.id)},message:String(event.message)},"*"));
+</script><script>
 const objectId=${JSON.stringify(item.id)};
 const engine={
  setPosition:(x,y,z)=>parent.postMessage({type:"ironcat-script",objectId,position:[x,y,z]},"*"),
  setRotation:(x,y,z)=>parent.postMessage({type:"ironcat-script",objectId,rotation:[x,y,z]},"*"),
- setScale:(x,y,z)=>parent.postMessage({type:"ironcat-script",objectId,scale:[x,y,z]})
+ setScale:(x,y,z)=>parent.postMessage({type:"ironcat-script",objectId,scale:[x,y,z]},"*"),
+ playAnimation:(clipName)=>parent.postMessage({type:"ironcat-script-play-animation",objectId,clipName:String(clipName)},"*")
 };
+let update;
+try{${safeScript}}catch(error){parent.postMessage({type:"ironcat-script-error",objectId,message:String(error)},"*")}
 window.addEventListener("message",(event)=>{
- if(event.data?.type!=="ironcat-script-run") return;
- try{
-  const factory=new Function("dt","controls","engine",${JSON.stringify(`${script.code}\n;return typeof update==='function'?update:null;`).replace(/<\/script/gi,"<\\/script")});
-  const update=factory(event.data.dt,event.data.controls,engine);
-  if(typeof update==="function") update(event.data.dt,event.data.controls,engine);
- }catch(error){
-  parent.postMessage({type:"ironcat-script-error",objectId,message:String(error)},"*");
- }
+ if(event.data?.type!=="ironcat-script-run"||typeof update!=="function") return;
+ try{update(event.data.dt,event.data.controls,engine)}catch(error){parent.postMessage({type:"ironcat-script-error",objectId,message:String(error)},"*")}
 });
 </script></body></html>`;
           mountRef.current?.appendChild(frame);
@@ -1271,7 +1462,7 @@ window.addEventListener("message",(event)=>{
     else api.transform.detach();
     api.transform.setMode(mode);
     api.controls.enabled = !gamePreview && !playing && !api.transform.dragging;
-  }, [sceneObjects, selection, mode, playing, cameraConfig, gamePreview]);
+  }, [sceneObjects, materials, selection, mode, playing, cameraConfig, gamePreview, assetRevision]);
 
   return <div className="viewport-canvas" ref={mountRef} />;
 }
