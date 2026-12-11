@@ -413,7 +413,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
         setSelection(object.id);
         onNotice(`Imported ${file.name} · ${gltf.animations.length} animation clip(s)`);
       }, undefined, (error) => {
-        onNotice(`Could not load 3D model: ${error.message}`);
+        onNotice(`Could not load 3D model: ${error instanceof Error ? error.message : String(error)}`);
       });
     };
     reader.onerror = () => onNotice("Could not read the selected model.");
@@ -443,7 +443,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
         });
         onNotice(`Animation file attached: ${file.name} · ${gltf.animations.length} clip(s)`);
       }, undefined, (error) => {
-        onNotice(`Could not load animation GLB: ${error.message}`);
+        onNotice(`Could not load animation GLB: ${error instanceof Error ? error.message : String(error)}`);
       });
     };
     reader.onerror = () => onNotice("Could not read the animation file.");
@@ -621,6 +621,7 @@ Knowledge: ${npc.knowledge}`,
           playing={!previewPaused}
           gamePreview
           cameraConfig={project.camera}
+          onNotice={onNotice}
           onSelect={setSelection}
           onInteract={setInteractionText}
           onTransform={() => undefined}
@@ -690,7 +691,7 @@ Knowledge: ${npc.knowledge}`,
         </aside>
         <section className="viewport-panel">
           <div className="viewport-label"><span><Grid2X2 size={13} /> PERSPECTIVE</span><span>SHADING: LIT</span></div>
-          <ThreeViewport sceneObjects={project.scene} materials={project.materials} selection={selection} mode={transformMode} playing={playing} cameraConfig={project.camera} onSelect={setSelection} onTransform={(id, transform) => {
+          <ThreeViewport sceneObjects={project.scene} materials={project.materials} selection={selection} mode={transformMode} playing={playing} cameraConfig={project.camera} onNotice={onNotice} onSelect={setSelection} onTransform={(id, transform) => {
             const scene = project.scene.map((object) => object.id === id ? { ...object, ...transform } : object);
             onChange({ ...project, scene });
           }} />
@@ -898,8 +899,8 @@ function InspectorSection({ title, icon, children }: { title: string; icon: Reac
   return <section className="inspector-section"><div className="inspector-section-title"><ChevronDown size={13} />{icon}<span>{title}</span><MoreHorizontal size={14} /></div>{children}</section>;
 }
 
-function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing, gamePreview = false, cameraConfig, onSelect, onInteract, onTransform }: {
-  sceneObjects: SceneObject[]; materials?: PBRMaterial[]; selection: string | null; mode: TransformMode; playing: boolean; gamePreview?: boolean; cameraConfig?: CameraConfig; onSelect: (id: string | null) => void; onInteract?: (text: string) => void;
+function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing, gamePreview = false, cameraConfig, onNotice, onSelect, onInteract, onTransform }: {
+  sceneObjects: SceneObject[]; materials?: PBRMaterial[]; selection: string | null; mode: TransformMode; playing: boolean; gamePreview?: boolean; cameraConfig?: CameraConfig; onNotice: (message: string) => void; onSelect: (id: string | null) => void; onInteract?: (text: string) => void;
   onTransform: (id: string, transform: Pick<SceneObject, "position" | "rotation" | "scale">) => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -1033,9 +1034,12 @@ function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing,
       if (!runtimeObject) return;
       const boundedVector = (value: number[] | undefined, minimum: number, maximum: number) =>
         Array.isArray(value) && value.length === 3 && value.every((part) => Number.isFinite(part) && part >= minimum && part <= maximum);
-      if (boundedVector(data.position, -10000, 10000)) runtimeObject.position.set(data.position[0], data.position[1], data.position[2]);
-      if (boundedVector(data.rotation, -Math.PI * 200, Math.PI * 200)) runtimeObject.rotation.set(data.rotation[0], data.rotation[1], data.rotation[2]);
-      if (boundedVector(data.scale, 0.001, 1000)) runtimeObject.scale.set(data.scale[0], data.scale[1], data.scale[2]);
+      const position = data.position;
+      const rotation = data.rotation;
+      const scale = data.scale;
+      if (position && boundedVector(position, -10000, 10000)) runtimeObject.position.set(position[0], position[1], position[2]);
+      if (rotation && boundedVector(rotation, -Math.PI * 200, Math.PI * 200)) runtimeObject.rotation.set(rotation[0], rotation[1], rotation[2]);
+      if (scale && boundedVector(scale, 0.001, 1000)) runtimeObject.scale.set(scale[0], scale[1], scale[2]);
     };
     window.addEventListener("message", scriptMessage);
     let frame = 0;
@@ -1337,7 +1341,7 @@ function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing,
                   applyAnimationClips([...gltf.animations, ...animationGltf.animations]);
                 }, (error) => {
                   api.animationUrls.delete(item.id);
-                  if (apiRef.current === api) latestRef.current.onNotice(`Could not load attached animation GLB: ${error.message}`);
+                  if (apiRef.current === api) latestRef.current.onNotice(`Could not load attached animation GLB: ${error instanceof Error ? error.message : String(error)}`);
                 });
               }).catch((error: unknown) => {
                 api.animationUrls.delete(item.id);
@@ -1347,7 +1351,7 @@ function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing,
             setAssetRevision((revision) => revision + 1);
           }, undefined, (error) => {
             api.loadingModels.delete(item.id);
-            if (apiRef.current === api) latestRef.current.onNotice(`Could not load model "${item.modelName ?? item.name}": ${error.message}`);
+            if (apiRef.current === api) latestRef.current.onNotice(`Could not load model "${item.modelName ?? item.name}": ${error instanceof Error ? error.message : String(error)}`);
           });
         }
       } else if (!object) {
@@ -1402,7 +1406,7 @@ function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing,
             setAssetRevision((revision) => revision + 1);
           }, undefined, (error) => {
             api.loadingModels.delete(animationLoadId);
-            if (apiRef.current === api) latestRef.current.onNotice(`Could not load attached animation file: ${error.message}`);
+            if (apiRef.current === api) latestRef.current.onNotice(`Could not load attached animation file: ${error instanceof Error ? error.message : String(error)}`);
           });
         }
       }
