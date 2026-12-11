@@ -46,6 +46,11 @@
 - ✅ **Model material assignment:** PBR material can be shared and applied to imported GLB meshes
 - ✅ **AI PBR authoring:** AI can create safe material data and update the selected object's material
 - ✅ **AI response validation:** Geometry count, kinds, transforms, colors and material ranges are validated; generated code is not executed
+- ✅ **Imported texture color fix:** GLB source material colors/textures stay unchanged unless an explicit model tint or PBR material is assigned
+- ✅ **Custom Gemini model registry:** Add display names and Gemini model IDs, then persist, select and remove them locally
+- ✅ **AI chat asset controls:** Import a model or attach an animation GLB to the selected model directly from chat
+- ✅ **AI asset metadata context:** Gemini receives model/animation filenames and clip names; binary assets remain local and are not sent
+- ✅ **Chat gameplay preview:** Launch the full-screen playtest directly from the AI panel
 
 ## ⏳ পরের ধাপ
 

@@ -86,6 +86,7 @@ export interface SceneObject {
   visible: boolean;
   modelUrl?: string;
   modelName?: string;
+  tintColor?: string;
   animations?: ModelAnimation[];
   animationClipNames?: string[];
   animationFileUrl?: string;

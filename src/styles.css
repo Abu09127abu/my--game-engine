@@ -29,10 +29,12 @@
 .ai-message p{margin:0;color:#d5d6dc;font-size:10px;line-height:1.55;white-space:pre-wrap}
 .ai-message-assistant{border-left-color:#9c80bb}
 .ai-message-user{border-left-color:#d98a5d}
-.ai-compose{height:43px;display:flex;gap:6px;padding:7px;border-top:1px solid #292c34}
+.ai-compose{height:43px;display:flex;gap:5px;padding:7px;border-top:1px solid #292c34}
 .ai-compose input{min-width:0;flex:1;border:1px solid #30333d;border-radius:3px;background:#111318;color:#e2e3e7;font-size:10px;padding:0 8px}
 .ai-compose button{width:29px;border:1px solid #8e756e;background:#d98a5d;color:#191414;border-radius:3px;display:grid;place-items:center}
 .ai-compose button:disabled{opacity:.45;cursor:not-allowed}
+.ai-compose .ai-upload-button{width:27px;flex:none;border-color:#393c46;background:#22252e;color:#b9a2d0}
+.ai-compose .ai-upload-button:disabled{opacity:.35}
 .npc-field{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border-bottom:1px solid #252831;color:#8f929c;font-size:9px}
 .npc-field input,.npc-field textarea{width:100%;border:1px solid #30333d;border-radius:3px;background:#111318;color:#d9dade;font-size:9px;padding:6px 7px;resize:vertical}
 .generate-npc-button{height:28px;width:calc(100% - 16px);margin:8px;border:1px solid #9176aa55;background:#9471c51c;color:#d2c1e4;border-radius:3px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:9px}
@@ -69,10 +71,19 @@
 .ai-settings-row select{height:25px;border:1px solid #30333d;border-radius:3px;background:#111318;color:#dfe0e4;font-size:9px;padding:0 6px}
 .ai-autosave-toggle{display:flex;align-items:center;gap:5px;color:#999da7;font-size:8px;white-space:nowrap}
 .ai-autosave-toggle input{accent-color:#76b781}
+.ai-model-registry{max-height:120px;overflow-y:auto;flex:none;padding:7px 9px;border-bottom:1px solid #292c34;display:flex;flex-direction:column;gap:5px}
+.ai-registry-title{color:#777b85;font:8px "DM Mono",monospace;letter-spacing:.07em}
+.ai-model-draft{display:grid;grid-template-columns:1fr 1.2fr 25px;gap:4px}
+.ai-model-draft input{min-width:0;height:24px;border:1px solid #30333d;border-radius:3px;background:#111318;color:#dfe0e4;font-size:8px;padding:0 5px}
+.ai-model-draft button,.ai-model-saved button{border:1px solid #45404f;border-radius:3px;background:#26232e;color:#d1bee5;font-size:14px}
+.ai-model-saved{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#c5c6cd;font-size:8px}
+.ai-model-saved span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-model-saved small{margin-left:4px;color:#777b85;font:7px "DM Mono",monospace}
+.ai-model-saved button{width:20px;height:19px;flex:none;font-size:13px;line-height:1}
 .ai-selected-context{min-height:34px;display:flex;align-items:center;gap:7px;padding:6px 9px;border-bottom:1px solid #292c34;color:#aaaebb;font-size:9px;overflow:hidden}
 .ai-selected-context svg{color:#e58b60;flex:none}
 .ai-selected-context span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ai-chat-footer{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;border-top:1px solid #292c34;color:#777b85;font:8px "DM Mono",monospace}
+.ai-chat-footer{min-height:28px;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 8px;border-top:1px solid #292c34;color:#777b85;font:8px "DM Mono",monospace}
 .ai-chat-footer button{border:0;background:transparent;color:#b99ad6;font-size:8px;padding:4px}
 .ai-chat-footer button:hover{color:#e3cff6}
 .game-preview{position:fixed;inset:0;z-index:100;background:#0c0e12;color:#f0f1f3;overflow:hidden}

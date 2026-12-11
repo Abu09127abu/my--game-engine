@@ -324,6 +324,18 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   const [aiBusy, setAiBusy] = useState(false);
   const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem("ironcat-gemini-key") ?? "");
   const [geminiModel, setGeminiModel] = useState(() => localStorage.getItem("ironcat-gemini-model") ?? "gemini-2.0-flash");
+  const [customGeminiModels, setCustomGeminiModels] = useState<Array<{ id: string; name: string }>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("ironcat-custom-gemini-models") ?? "[]") as unknown;
+      return Array.isArray(saved) ? saved.filter((model): model is { id: string; name: string } =>
+        !!model && typeof model.id === "string" && /^gemini-[A-Za-z0-9._-]{1,80}$/.test(model.id)
+        && typeof model.name === "string" && model.name.trim().length > 0) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [modelNameDraft, setModelNameDraft] = useState("");
+  const [modelIdDraft, setModelIdDraft] = useState("");
   const [aiAutosave, setAiAutosave] = useState(() => localStorage.getItem("ironcat-ai-autosave") !== "false");
   const [aiSavedAt, setAiSavedAt] = useState(() => localStorage.getItem(`ironcat-ai-saved:${project.id}`) ?? "");
   const [aiMessages, setAiMessages] = useState<GeminiMessage[]>(() => {
@@ -355,6 +367,10 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   }, [geminiModel]);
 
   useEffect(() => {
+    localStorage.setItem("ironcat-custom-gemini-models", JSON.stringify(customGeminiModels));
+  }, [customGeminiModels]);
+
+  useEffect(() => {
     localStorage.setItem("ironcat-ai-autosave", String(aiAutosave));
   }, [aiAutosave]);
 
@@ -368,6 +384,27 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
 
   const changeObject = (id: string, change: Partial<SceneObject>) => {
     onChange({ ...project, scene: project.scene.map((object) => object.id === id ? { ...object, ...change } : object) });
+  };
+  const addCustomGeminiModel = () => {
+    const name = modelNameDraft.trim();
+    const id = modelIdDraft.trim();
+    if (!name) {
+      onNotice("Enter a display name for this Gemini model.");
+      return;
+    }
+    if (!/^gemini-[A-Za-z0-9._-]{1,80}$/.test(id)) {
+      onNotice("Gemini model ID must start with gemini- and contain only letters, numbers, dots, underscores or hyphens.");
+      return;
+    }
+    if (customGeminiModels.some((model) => model.id === id)) {
+      onNotice("That Gemini model ID is already saved.");
+      return;
+    }
+    setCustomGeminiModels((models) => [...models, { id, name: name.slice(0, 60) }]);
+    setGeminiModel(id);
+    setModelNameDraft("");
+    setModelIdDraft("");
+    onNotice(`Saved Gemini model "${name}".`);
   };
   const changeComponent = (componentId: string, change: Partial<SceneComponent>) => {
     if (!selectedObject) return;
@@ -401,9 +438,11 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     reader.onload = () => {
       const url = String(reader.result);
       new GLTFLoader().load(url, (gltf) => {
+        const defaultName = file.name.replace(/\.(glb|gltf)$/i, "");
+        const name = window.prompt("Name this model", defaultName)?.trim() || defaultName;
         const object = {
           ...initialObject("model", project.scene.filter((item) => item.kind === "model").length),
-          name: file.name.replace(/\.(glb|gltf)$/i, ""),
+          name,
           modelName: file.name,
           modelUrl: url,
           animationClipNames: gltf.animations.map((clip) => clip.name),
@@ -478,7 +517,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     const material: PBRMaterial = {
       id: crypto.randomUUID(),
       name,
-      color: selectedObject.color,
+      color: selectedObject.kind === "model" ? selectedObject.tintColor ?? "#ffffff" : selectedObject.color,
       metalness: 0,
       roughness: 0.7,
       emissive: "#000000",
@@ -526,7 +565,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
         `${object.name} (${object.kind}) at ${object.position.join(",")}`,
       ).join("; ");
       const selectedContext = selectedObject
-        ? `Selected object: ${selectedObject.name}; type: ${selectedObject.kind}; model file: ${selectedObject.modelName ?? "none"}; available animation clips: ${(selectedObject.animationClipNames ?? []).join(", ") || "none"}; assigned material: ${selectedMaterial?.name ?? "default"}; available shared materials: ${(project.materials ?? []).map((material) => material.name).join(", ") || "none"}; position: ${selectedObject.position.join(",")};`
+        ? `Selected object: ${selectedObject.name}; type: ${selectedObject.kind}; model file: ${selectedObject.modelName ?? "none"}; attached animation file: ${selectedObject.animationFileName ?? "none"}; available animation clips: ${(selectedObject.animationClipNames ?? []).join(", ") || "none"}; configured animations: ${(selectedObject.animations ?? []).map((animation) => animation.name).join(", ") || "none"}; assigned material: ${selectedMaterial?.name ?? "default"}; available shared materials: ${(project.materials ?? []).map((material) => material.name).join(", ") || "none"}; position: ${selectedObject.position.join(",")};`
         : "No object is selected.";
       const result = await askGemini(geminiKey.trim(), geminiModel, prompt, aiMessages, `${sceneSummary}\n${selectedContext}`);
       setAiMessages((messages) => [...messages, { role: "assistant", content: result.reply }]);
@@ -708,23 +747,42 @@ Knowledge: ${npc.knowledge}`,
               <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
               <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
               <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+              {customGeminiModels.map((model) => <option key={model.id} value={model.id}>{model.name} — {model.id}</option>)}
             </select></label>
             <label className="ai-autosave-toggle"><input type="checkbox" checked={aiAutosave} onChange={(event) => setAiAutosave(event.target.checked)} /> Auto-save chat</label>
+          </div>
+          <div className="ai-model-registry">
+            <span className="ai-registry-title">ADD CUSTOM GEMINI MODEL</span>
+            <div className="ai-model-draft">
+              <input aria-label="Custom model display name" value={modelNameDraft} onChange={(event) => setModelNameDraft(event.target.value)} placeholder="Display name" maxLength={60} />
+              <input aria-label="Custom Gemini model ID" value={modelIdDraft} onChange={(event) => setModelIdDraft(event.target.value)} placeholder="gemini-model-id" maxLength={88} />
+              <button type="button" onClick={addCustomGeminiModel} title="Save model">+</button>
+            </div>
+            {customGeminiModels.map((model) => <div className="ai-model-saved" key={model.id}>
+              <span>{model.name} <small>{model.id}</small></span>
+              <button type="button" title={`Remove ${model.name}`} onClick={() => {
+                setCustomGeminiModels((models) => models.filter((saved) => saved.id !== model.id));
+                if (geminiModel === model.id) setGeminiModel("gemini-2.0-flash");
+              }}>×</button>
+            </div>)}
           </div>
           <div className="ai-selected-context">
             <Cuboid size={12} />
             <span>{selectedObject ? `Selected: ${selectedObject.name}${selectedObject.modelName ? ` · ${selectedObject.modelName}` : ""}` : "No 3D object selected"}</span>
           </div>
           <div className="ai-messages">
-            {aiMessages.length === 0 ? <div className="ai-empty"><WandSparkles size={20} /><b>Build with Gemini</b><span>Ask for scene objects or a PBR material on the selected object. Generated code is never auto-run.</span></div> :
+            {aiMessages.length === 0 ? <div className="ai-empty"><WandSparkles size={20} /><b>Build with Gemini</b><span>Ask for scene objects or a PBR material. Import models or attach animation GLBs with the buttons below. Gemini receives file and clip metadata, not the binary file. Generated code is never auto-run.</span></div> :
               aiMessages.map((message, index) => <div key={index} className={`ai-message ai-message-${message.role}`}><span>{message.role === "assistant" ? "GEMINI" : "YOU"}</span><p>{message.content}</p></div>)}
           </div>
           <form className="ai-compose" onSubmit={(event) => { event.preventDefault(); void runGemini(); }}>
+            <button type="button" className="ai-upload-button" title="Import model to scene" aria-label="Import model to scene" onClick={() => modelInputRef.current?.click()}><Cuboid size={14} /></button>
+            <button type="button" className="ai-upload-button" title={selectedObject?.kind === "model" ? "Attach animation GLB to selected model" : "Select a model before attaching animation"} aria-label="Attach animation GLB" disabled={selectedObject?.kind !== "model"} onClick={() => animationInputRef.current?.click()}><Play size={13} /></button>
             <input value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="Describe a scene or ask for dialogue..." disabled={aiBusy} />
             <button type="submit" disabled={aiBusy || !aiPrompt.trim()} title="Send"><Send size={14} /></button>
           </form>
           <div className="ai-chat-footer">
             <span>{aiSavedAt ? `Saved ${aiSavedAt}` : aiAutosave ? "Auto-save ready" : "Auto-save off"}</span>
+            <button onClick={() => { setPreviewPaused(false); setPlaying(true); }}>Play preview</button>
             <button onClick={() => {
               setAiMessages([]);
               localStorage.removeItem(`ironcat-ai-chat:${project.id}`);
@@ -750,7 +808,7 @@ Knowledge: ${npc.knowledge}`,
               })}
             </InspectorSection>
             <InspectorSection title="Mesh Renderer" icon={<Triangle size={13} />}>
-              <label className="property-row"><span>Object tint</span><input className="color-input" type="color" value={selectedObject.color} disabled={!!selectedMaterial} onChange={(event) => changeObject(selectedObject.id, { color: event.target.value })} /></label>
+              <label className="property-row"><span>{selectedObject.kind === "model" ? "Texture tint" : "Object tint"}</span><input className="color-input" type="color" value={selectedObject.kind === "model" ? selectedObject.tintColor ?? "#ffffff" : selectedObject.color} disabled={!!selectedMaterial} onChange={(event) => changeObject(selectedObject.id, selectedObject.kind === "model" ? { tintColor: event.target.value } : { color: event.target.value })} /></label>
               <label className="property-row"><span>Visible</span><input type="checkbox" checked={selectedObject.visible} onChange={(event) => changeObject(selectedObject.id, { visible: event.target.checked })} /></label>
             </InspectorSection>
             <InspectorSection title="PBR Materials" icon={<Sparkles size={13} />}>
@@ -1416,7 +1474,8 @@ function ThreeViewport({ sceneObjects, materials = [], selection, mode, playing,
           const meshMaterials = Array.isArray(child.material) ? child.material : [child.material];
           for (const meshMaterial of meshMaterials) {
             if (meshMaterial instanceof THREE.MeshStandardMaterial) {
-              meshMaterial.color.set(assignedMaterial?.color ?? item.color);
+              const tint = assignedMaterial?.color ?? (item.kind === "model" ? item.tintColor : item.color);
+              if (tint) meshMaterial.color.set(tint);
               if (assignedMaterial) {
                 meshMaterial.metalness = assignedMaterial.metalness;
                 meshMaterial.roughness = assignedMaterial.roughness;
