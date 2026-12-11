@@ -48,9 +48,22 @@ export interface ModelAnimation {
   id: string;
   name: string;
   clipName: string;
+  startTime: number;
+  duration: number;
+  trigger: "always" | "walk" | "jump" | "timer" | "manual";
   loop: boolean;
   speed: number;
   enabled: boolean;
+}
+
+export interface PBRMaterial {
+  id: string;
+  name: string;
+  color: string;
+  metalness: number;
+  roughness: number;
+  emissive: string;
+  emissiveIntensity: number;
 }
 
 export interface NpcAIConfig {
@@ -74,8 +87,10 @@ export interface SceneObject {
   modelUrl?: string;
   modelName?: string;
   animations?: ModelAnimation[];
+  animationClipNames?: string[];
   animationFileUrl?: string;
   animationFileName?: string;
+  materialId?: string;
   parentId?: string;
   components?: SceneComponent[];
   npcAi?: NpcAIConfig;
@@ -90,4 +105,5 @@ export interface Project {
   updatedAt: number;
   scene: SceneObject[];
   camera?: CameraConfig;
+  materials?: PBRMaterial[];
 }

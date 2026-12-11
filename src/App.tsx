@@ -11,7 +11,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type {
   CameraConfig, CameraMode, ComponentKind, ModelAnimation, Project, PrimitiveKind,
-  SceneComponent, SceneObject, SceneObjectKind,
+  PBRMaterial, SceneComponent, SceneObject, SceneObjectKind,
 } from "./types";
 import { projectStorage } from "./storage";
 import { createProject, templates } from "./templates";
@@ -335,6 +335,11 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     }
   });
   const [componentMenu, setComponentMenu] = useState(false);
+  const [animationNameDraft, setAnimationNameDraft] = useState("");
+  const [animationClipDraft, setAnimationClipDraft] = useState("");
+  const [animationStartDraft, setAnimationStartDraft] = useState(0);
+  const [animationDurationDraft, setAnimationDurationDraft] = useState(0);
+  const [animationTriggerDraft, setAnimationTriggerDraft] = useState<ModelAnimation["trigger"]>("always");
   const modelInputRef = useRef<HTMLInputElement>(null);
   const animationInputRef = useRef<HTMLInputElement>(null);
   const selectedObject = project.scene.find((object) => object.id === selection) ?? null;
@@ -422,14 +427,64 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      changeObject(selectedObject.id, {
-        animationFileUrl: String(reader.result),
-        animationFileName: file.name,
+      const url = String(reader.result);
+      new GLTFLoader().load(url, (gltf) => {
+        changeObject(selectedObject.id, {
+          animationFileUrl: url,
+          animationFileName: file.name,
+          animationClipNames: gltf.animations.map((clip) => clip.name),
+        });
+        onNotice(`Animation file attached: ${file.name} · ${gltf.animations.length} clip(s)`);
+      }, undefined, (error) => {
+        onNotice(`Could not load animation GLB: ${error.message}`);
       });
-      onNotice(`Animation file attached: ${file.name}`);
     };
     reader.onerror = () => onNotice("Could not read the animation file.");
     reader.readAsDataURL(file);
+  };
+  const addAnimationClip = () => {
+    if (!selectedObject || selectedObject.kind !== "model") return;
+    const clipName = animationClipDraft.trim();
+    if (!clipName) {
+      onNotice("Choose or enter a GLB animation clip name first.");
+      return;
+    }
+    const animation: ModelAnimation = {
+      id: crypto.randomUUID(),
+      name: animationNameDraft.trim() || clipName,
+      clipName,
+      startTime: Math.max(0, animationStartDraft),
+      duration: Math.max(0, animationDurationDraft),
+      trigger: animationTriggerDraft,
+      loop: true,
+      speed: 1,
+      enabled: true,
+    };
+    changeObject(selectedObject.id, { animations: [...(selectedObject.animations ?? []), animation] });
+    setAnimationNameDraft("");
+    setAnimationClipDraft("");
+  };
+  const createPbrMaterial = () => {
+    if (!selectedObject) return;
+    const name = window.prompt("Material name", `${selectedObject.name} Material`)?.trim();
+    if (!name) return;
+    const material: PBRMaterial = {
+      id: crypto.randomUUID(),
+      name,
+      color: selectedObject.color,
+      metalness: 0,
+      roughness: 0.7,
+      emissive: "#000000",
+      emissiveIntensity: 0,
+    };
+    onChange({
+      ...project,
+      materials: [...(project.materials ?? []), material],
+      scene: project.scene.map((object) => object.id === selectedObject.id ? { ...object, materialId: material.id } : object),
+    });
+  };
+  const changeMaterial = (id: string, change: Partial<PBRMaterial>) => {
+    onChange({ ...project, materials: (project.materials ?? []).map((material) => material.id === id ? { ...material, ...change } : material) });
   };
   const addComponent = (kind: ComponentKind) => {
     if (!selectedObject) return;
