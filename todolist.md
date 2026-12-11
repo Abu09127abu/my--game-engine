@@ -30,6 +30,13 @@
 - ✅ **AI chat autosave:** Per-project chat history and last-saved time
 - ✅ **Selected 3D model context:** Chat understands selected model name, file, type and position
 - ✅ **Model name persistence:** Imported model name and file name saved with the project
+- ✅ **Immersive game preview:** Full-screen Three.js playtest without editor panels
+- ✅ **Preview player spawn:** Temporary capsule player when scene has no character controller
+- ✅ **Runtime movement and jumping:** Camera-relative WASD, jump, gravity and floor contact
+- ✅ **Playable camera modes:** FPS mouse-look, TPS follow, Top-Down and Custom follow
+- ✅ **Playtest HUD:** Crosshair, controls help, pause/resume and return-to-editor
+- ✅ **NPC interaction prompt:** Press F near an enabled NPC to show its greeting
+- ✅ **Runtime pause behavior:** Player input and animation mixers pause/resume together
 
 ## ⏳ পরের ধাপ
 
@@ -73,7 +80,7 @@
 
 1. Gemini backend proxy ও API security
 2. AI scene preview ও existing-object editing
-3. Runtime first/third-person player
+3. Collision-aware character controller
 4. Animation timeline ও character controller
 5. NPC chat runtime ও quest system
 6. Physics, audio ও horror post-processing

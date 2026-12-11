@@ -19,6 +19,7 @@ import { askGemini, type GeminiMessage } from "./ai";
 
 type ViewMode = "dashboard" | "editor";
 type TransformMode = "translate" | "rotate" | "scale";
+const PREVIEW_PLAYER_ID = "__ironcat_preview_player__";
 
 const templateFor = (id: string) => templates.find((template) => template.id === id) ?? templates[9];
 const formatDate = (time: number) => new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -315,6 +316,8 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   const [selection, setSelection] = useState<string | null>(project.scene[0]?.id ?? null);
   const [transformMode, setTransformMode] = useState<TransformMode>("translate");
   const [playing, setPlaying] = useState(false);
+  const [previewPaused, setPreviewPaused] = useState(false);
+  const [interactionText, setInteractionText] = useState("");
   const [primitiveMenu, setPrimitiveMenu] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
@@ -335,6 +338,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   const modelInputRef = useRef<HTMLInputElement>(null);
   const animationInputRef = useRef<HTMLInputElement>(null);
   const selectedObject = project.scene.find((object) => object.id === selection) ?? null;
+  const playerObject = project.scene.find((object) => object.components?.some((component) => component.kind === "character-controller" && component.enabled));
 
   useEffect(() => {
     localStorage.setItem("ironcat-gemini-key", geminiKey);
@@ -517,6 +521,37 @@ Knowledge: ${npc.knowledge}`,
   const numericInput = (label: string, values: number[], onUpdate: (index: number, value: number) => void) => (
     <div className="vector-row"><span>{label}</span><div>{values.map((value, index) => <label key={index} className={`vector-value vector-${"xyz"[index]}`}><span>{"XYZ"[index]}</span><input type="number" step="0.1" value={Number(value.toFixed(2))} onChange={(event) => onUpdate(index, Number(event.target.value))} /></label>)}</div></div>
   );
+
+  if (playing) {
+    return (
+      <main className="game-preview">
+        <ThreeViewport
+          sceneObjects={project.scene}
+          selection={playerObject?.id ?? null}
+          mode={transformMode}
+          playing={!previewPaused}
+          gamePreview
+          cameraConfig={project.camera}
+          onSelect={setSelection}
+          onInteract={setInteractionText}
+          onTransform={() => undefined}
+        />
+        <header className="game-preview-top">
+          <div className="preview-game-name"><span className="preview-live-dot" />{project.name}<span>PLAYTEST</span></div>
+          <div className="preview-camera-name">{project.camera?.mode?.toUpperCase() ?? "CUSTOM"} CAMERA</div>
+          <div className="preview-actions">
+            <button onClick={() => setPreviewPaused(!previewPaused)}>{previewPaused ? <Play size={14} /> : <span className="pause-symbol">Ⅱ</span>}{previewPaused ? "Resume" : "Pause"}</button>
+            <button className="preview-exit" onClick={() => { document.exitPointerLock?.(); setPlaying(false); setPreviewPaused(false); setInteractionText(""); }}>Exit preview</button>
+          </div>
+        </header>
+        <div className="preview-crosshair" aria-hidden="true"><i /><i /></div>
+        <div className="preview-controls-hint"><b>CLICK SCENE</b> Capture mouse <span>·</span> <b>W A S D</b> Move <span>·</span> <b>SPACE</b> Jump <span>·</span> <b>F</b> Interact <span>·</span> <b>ESC</b> Release cursor</div>
+        {interactionText && <div className="preview-dialogue"><span>INTERACTION</span><p>{interactionText}</p><button onClick={() => setInteractionText("")}>Close</button></div>}
+        {previewPaused && <div className="preview-pause-card"><span>PAUSED</span><p>Playtest is paused.</p><button onClick={() => setPreviewPaused(false)}><Play size={14} /> Resume game</button></div>}
+        {project.scene.length === 0 && <div className="preview-empty">Add objects to this scene to start your playtest.</div>}
+      </main>
+    );
+  }
 
   return (
     <main className="editor">
@@ -736,14 +771,14 @@ function InspectorSection({ title, icon, children }: { title: string; icon: Reac
   return <section className="inspector-section"><div className="inspector-section-title"><ChevronDown size={13} />{icon}<span>{title}</span><MoreHorizontal size={14} /></div>{children}</section>;
 }
 
-function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, onSelect, onTransform }: {
-  sceneObjects: SceneObject[]; selection: string | null; mode: TransformMode; playing: boolean; cameraConfig?: CameraConfig; onSelect: (id: string | null) => void;
+function ThreeViewport({ sceneObjects, selection, mode, playing, gamePreview = false, cameraConfig, onSelect, onInteract, onTransform }: {
+  sceneObjects: SceneObject[]; selection: string | null; mode: TransformMode; playing: boolean; gamePreview?: boolean; cameraConfig?: CameraConfig; onSelect: (id: string | null) => void; onInteract?: (text: string) => void;
   onTransform: (id: string, transform: Pick<SceneObject, "position" | "rotation" | "scale">) => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<{ scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer; controls: OrbitControls; transform: TransformControls; objects: Map<string, THREE.Object3D>; mixers: Map<string, THREE.AnimationMixer>; modelUrls: Map<string, string>; animationUrls: Map<string, string>; loadingModels: Set<string>; physicsVelocity: Map<string, THREE.Vector3>; scriptFrames: Map<string, HTMLIFrameElement> } | null>(null);
-  const latestRef = useRef({ onSelect, onTransform, sceneObjects, playing, cameraConfig });
-  latestRef.current = { onSelect, onTransform, sceneObjects, playing, cameraConfig };
+  const latestRef = useRef({ onSelect, onTransform, onInteract, sceneObjects, playing, cameraConfig, gamePreview, selection });
+  latestRef.current = { onSelect, onTransform, onInteract, sceneObjects, playing, cameraConfig, gamePreview, selection };
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -797,6 +832,10 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, o
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     const click = (event: PointerEvent) => {
+      if (latestRef.current.gamePreview) {
+        if (document.pointerLockElement !== renderer.domElement) void renderer.domElement.requestPointerLock();
+        return;
+      }
       if (transform.dragging) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
@@ -806,10 +845,38 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, o
     };
     renderer.domElement.addEventListener("pointerdown", click);
     const keys = new Set<string>();
-    const keyDown = (event: KeyboardEvent) => keys.add(event.code);
+    const keyDown = (event: KeyboardEvent) => {
+      if (!latestRef.current.gamePreview || !latestRef.current.playing) return;
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
+      if (event.code === "KeyF" && event.repeat) return;
+      keys.add(event.code);
+      if (event.code === "KeyF") {
+        const player = objects.get(latestRef.current.selection ?? PREVIEW_PLAYER_ID)
+          ?? objects.get(PREVIEW_PLAYER_ID);
+        const playerPosition = player?.getWorldPosition(new THREE.Vector3());
+        const nearbyNpc = latestRef.current.sceneObjects.find((item) => {
+          if (!item.npcAi?.enabled || !playerPosition) return false;
+          const npcPosition = objects.get(item.id)?.getWorldPosition(new THREE.Vector3());
+          return !!npcPosition && npcPosition.distanceTo(playerPosition) < 4;
+        });
+        if (nearbyNpc) latestRef.current.onInteract?.(nearbyNpc.npcAi?.greeting || `${nearbyNpc.name} has nothing to say.`);
+      }
+    };
     const keyUp = (event: KeyboardEvent) => keys.delete(event.code);
+    const clearKeys = () => keys.clear();
     window.addEventListener("keydown", keyDown);
     window.addEventListener("keyup", keyUp);
+    window.addEventListener("blur", clearKeys);
+    let cameraYaw = 0;
+    let cameraPitch = 0;
+    const mouseMove = (event: MouseEvent) => {
+      if (!latestRef.current.gamePreview || document.pointerLockElement !== renderer.domElement) return;
+      if (latestRef.current.cameraConfig?.mode === "topdown") return;
+      const sensitivity = latestRef.current.cameraConfig?.sensitivity ?? 0.002;
+      cameraYaw -= event.movementX * sensitivity;
+      cameraPitch = THREE.MathUtils.clamp(cameraPitch - event.movementY * sensitivity, -1.35, 1.35);
+    };
+    document.addEventListener("mousemove", mouseMove);
     const scriptMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; objectId?: string; position?: number[]; rotation?: number[]; scale?: number[] };
       if (data?.type !== "ironcat-script" || !data.objectId) return;
@@ -827,6 +894,8 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, o
       const delta = clock.getDelta();
       if (latestRef.current.playing) {
         const runtimeObjects = latestRef.current.sceneObjects;
+        const playerId = runtimeObjects.find((item) => item.components?.some((component) => component.kind === "character-controller" && component.enabled))?.id
+          ?? (latestRef.current.gamePreview ? PREVIEW_PLAYER_ID : latestRef.current.selection);
         for (const item of runtimeObjects) {
           const runtimeObject = objects.get(item.id);
           if (!runtimeObject) continue;
@@ -836,10 +905,21 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, o
             const forward = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
             const right = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
             if (forward || right) {
-              runtimeObject.position.x += right * speed * delta;
-              runtimeObject.position.z -= forward * speed * delta;
-              runtimeObject.rotation.y = Math.atan2(right, forward);
+              const yaw = latestRef.current.gamePreview && latestRef.current.cameraConfig?.mode !== "topdown" ? cameraYaw : 0;
+              const movement = new THREE.Vector3(right, 0, -forward).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+              runtimeObject.position.addScaledVector(movement, speed * delta);
+              runtimeObject.rotation.y = Math.atan2(movement.x, -movement.z);
             }
+            const velocity = physicsVelocity.get(item.id) ?? new THREE.Vector3();
+            const ground = -0.06 + runtimeObject.scale.y * 0.5;
+            if (runtimeObject.position.y <= ground + 0.01 && keys.has("Space")) velocity.y = controller.jumpSpeed ?? 6;
+            velocity.y -= 9.81 * delta;
+            runtimeObject.position.y += velocity.y * delta;
+            if (runtimeObject.position.y < ground) {
+              runtimeObject.position.y = ground;
+              velocity.y = 0;
+            }
+            physicsVelocity.set(item.id, velocity);
           }
           for (const scriptComponent of item.components ?? []) {
             if (scriptComponent.kind !== "script" || !scriptComponent.enabled || !scriptComponent.script?.enabled) continue;
@@ -867,28 +947,57 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, o
             physicsVelocity.set(item.id, velocity);
           }
         }
-        const cameraTarget = selection ? objects.get(selection) : undefined;
+        if (latestRef.current.gamePreview && playerId === PREVIEW_PLAYER_ID) {
+          const player = objects.get(PREVIEW_PLAYER_ID);
+          if (player) {
+            const forward = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
+            const right = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
+            if (forward || right) {
+              const yaw = latestRef.current.cameraConfig?.mode === "topdown" ? 0 : cameraYaw;
+              const movement = new THREE.Vector3(right, 0, -forward).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+              player.position.addScaledVector(movement, 4 * delta);
+            }
+            const velocity = physicsVelocity.get(PREVIEW_PLAYER_ID) ?? new THREE.Vector3();
+            if (player.position.y <= 0.72 && keys.has("Space")) velocity.y = 6;
+            velocity.y -= 9.81 * delta;
+            player.position.y += velocity.y * delta;
+            if (player.position.y < 0.72) {
+              player.position.y = 0.72;
+              velocity.y = 0;
+            }
+            physicsVelocity.set(PREVIEW_PLAYER_ID, velocity);
+            player.visible = (latestRef.current.cameraConfig?.mode ?? "custom") !== "fps";
+          }
+        }
+        const cameraTarget = (playerId ? objects.get(playerId) : undefined) ?? (selection ? objects.get(selection) : undefined);
         const runtimeCamera = latestRef.current.cameraConfig ?? cameraConfig;
         const mode = runtimeCamera?.mode ?? "custom";
-        if (cameraTarget && mode !== "custom") {
+        if (cameraTarget) {
           const targetPosition = cameraTarget.getWorldPosition(new THREE.Vector3());
+          const cameraDirection = new THREE.Vector3(
+            -Math.sin(cameraYaw) * Math.cos(cameraPitch),
+            Math.sin(cameraPitch),
+            -Math.cos(cameraYaw) * Math.cos(cameraPitch),
+          );
           if (mode === "fps") {
             const desired = targetPosition.clone().add(new THREE.Vector3(0, 1.55, 0));
             camera.position.lerp(desired, runtimeCamera?.smooth ?? 0.12);
-            camera.lookAt(targetPosition.clone().add(new THREE.Vector3(0, 1.3, -1)));
-          } else if (mode === "tps") {
-            const offset = new THREE.Vector3(...(runtimeCamera?.offset ?? [0, 2.2, 7]));
+            camera.lookAt(camera.position.clone().add(cameraDirection));
+          } else if (mode === "tps" || mode === "custom") {
+            const offset = new THREE.Vector3(...(runtimeCamera?.offset ?? [0, 2.2, 7])).applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraYaw);
             const desired = targetPosition.clone().add(offset);
             camera.position.lerp(desired, runtimeCamera?.smooth ?? 0.12);
-            camera.lookAt(targetPosition.clone().add(new THREE.Vector3(0, 1.1, 0)));
+            camera.lookAt(targetPosition.clone().add(new THREE.Vector3(0, 1.1, 0)).add(cameraDirection.multiplyScalar(2)));
           } else if (mode === "topdown") {
-            const desired = targetPosition.clone().add(new THREE.Vector3(0, 12, 7));
+            const desired = targetPosition.clone().add(new THREE.Vector3(0, 12, 0.01));
             camera.position.lerp(desired, runtimeCamera?.smooth ?? 0.12);
             camera.lookAt(targetPosition);
           }
         }
       }
-      for (const mixer of mixers.values()) mixer.update(delta);
+      if (!latestRef.current.gamePreview || latestRef.current.playing) {
+        for (const mixer of mixers.values()) mixer.update(delta);
+      }
       controls.update();
       renderer.render(scene, camera);
     };
@@ -908,9 +1017,12 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, o
       observer.disconnect();
       window.removeEventListener("keydown", keyDown);
       window.removeEventListener("keyup", keyUp);
+      window.removeEventListener("blur", clearKeys);
       window.removeEventListener("message", scriptMessage);
       for (const frame of scriptFrames.values()) frame.remove();
       renderer.domElement.removeEventListener("pointerdown", click);
+      document.removeEventListener("mousemove", mouseMove);
+      if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
       controls.dispose();
       transform.dispose();
       scene.traverse((child) => {
@@ -937,6 +1049,22 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, o
       api.camera.updateProjectionMatrix();
     }
     const activeIds = new Set(sceneObjects.map((object) => object.id));
+    const hasPlayerController = sceneObjects.some((item) => item.components?.some((component) => component.kind === "character-controller" && component.enabled));
+    if (gamePreview && !hasPlayerController) {
+      activeIds.add(PREVIEW_PLAYER_ID);
+      if (!objects.has(PREVIEW_PLAYER_ID)) {
+        const avatar = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.32, 0.9, 4, 8),
+          new THREE.MeshStandardMaterial({ color: "#d98a5d", roughness: 0.72 }),
+        );
+        avatar.name = "Playtest Player";
+        avatar.userData.objectId = PREVIEW_PLAYER_ID;
+        avatar.position.set(0, 0.72, 0);
+        avatar.castShadow = true;
+        objects.set(PREVIEW_PLAYER_ID, avatar);
+        scene.add(avatar);
+      }
+    }
     for (const [id, object] of objects) {
       if (!activeIds.has(id)) {
         scene.remove(object);
@@ -1084,11 +1212,11 @@ window.addEventListener("message",(event)=>{
       }
     }
     const selected = selection ? objects.get(selection) : undefined;
-    if (selected) api.transform.attach(selected);
+    if (selected && !playing && !gamePreview) api.transform.attach(selected);
     else api.transform.detach();
     api.transform.setMode(mode);
-    api.controls.enabled = !playing && !api.transform.dragging;
-  }, [sceneObjects, selection, mode, playing, cameraConfig]);
+    api.controls.enabled = !gamePreview && !playing && !api.transform.dragging;
+  }, [sceneObjects, selection, mode, playing, cameraConfig, gamePreview]);
 
   return <div className="viewport-canvas" ref={mountRef} />;
 }
