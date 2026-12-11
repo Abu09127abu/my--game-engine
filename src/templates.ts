@@ -66,6 +66,16 @@ export function createStarterScene(templateId: string): SceneObject[] {
       ...trees.slice(0, 2),
     ];
   }
+  if (templateId === "horror" || templateId === "haunted-house") {
+    return [
+      ground,
+      ...trees,
+      cabin,
+      makeObject("Cabin Door", "box", [0, 0.9, -3.72], "#34251f", [0.9, 1.8, 0.12]),
+      makeObject("Hanging Light", "sphere", [0, 3.2, -4], "#d88b55", [0.35, 0.35, 0.35]),
+      makeObject("Fog Marker", "plane", [0, 0.05, 2], "#71817b", [10, 1, 10]),
+    ];
+  }
   return [ground, ...trees, cabin];
 }
 
