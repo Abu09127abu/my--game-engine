@@ -1,14 +1,27 @@
 export type PrimitiveKind = "box" | "sphere" | "plane" | "cylinder" | "cone" | "torus";
+export type SceneObjectKind = PrimitiveKind | "model";
+
+export interface ModelAnimation {
+  id: string;
+  name: string;
+  clipName: string;
+  loop: boolean;
+  speed: number;
+  enabled: boolean;
+}
 
 export interface SceneObject {
   id: string;
   name: string;
-  kind: PrimitiveKind;
+  kind: SceneObjectKind;
   position: [number, number, number];
   rotation: [number, number, number];
   scale: [number, number, number];
   color: string;
   visible: boolean;
+  modelUrl?: string;
+  modelName?: string;
+  animations?: ModelAnimation[];
 }
 
 export interface Project {
