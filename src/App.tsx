@@ -319,12 +319,42 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
-  const [geminiKey, setGeminiKey] = useState(() => sessionStorage.getItem("ironcat-gemini-key") ?? "");
-  const [aiMessages, setAiMessages] = useState<GeminiMessage[]>([]);
+  const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem("ironcat-gemini-key") ?? "");
+  const [geminiModel, setGeminiModel] = useState(() => localStorage.getItem("ironcat-gemini-model") ?? "gemini-2.0-flash");
+  const [aiAutosave, setAiAutosave] = useState(() => localStorage.getItem("ironcat-ai-autosave") !== "false");
+  const [aiSavedAt, setAiSavedAt] = useState(() => localStorage.getItem(`ironcat-ai-saved:${project.id}`) ?? "");
+  const [aiMessages, setAiMessages] = useState<GeminiMessage[]>(() => {
+    try {
+      const saved = localStorage.getItem(`ironcat-ai-chat:${project.id}`);
+      return saved ? JSON.parse(saved) as GeminiMessage[] : [];
+    } catch {
+      return [];
+    }
+  });
   const [componentMenu, setComponentMenu] = useState(false);
   const modelInputRef = useRef<HTMLInputElement>(null);
   const animationInputRef = useRef<HTMLInputElement>(null);
   const selectedObject = project.scene.find((object) => object.id === selection) ?? null;
+
+  useEffect(() => {
+    localStorage.setItem("ironcat-gemini-key", geminiKey);
+  }, [geminiKey]);
+
+  useEffect(() => {
+    localStorage.setItem("ironcat-gemini-model", geminiModel);
+  }, [geminiModel]);
+
+  useEffect(() => {
+    localStorage.setItem("ironcat-ai-autosave", String(aiAutosave));
+  }, [aiAutosave]);
+
+  useEffect(() => {
+    if (!aiAutosave) return;
+    localStorage.setItem(`ironcat-ai-chat:${project.id}`, JSON.stringify(aiMessages));
+    const timestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    localStorage.setItem(`ironcat-ai-saved:${project.id}`, timestamp);
+    setAiSavedAt(timestamp);
+  }, [aiMessages, aiAutosave, project.id]);
 
   const changeObject = (id: string, change: Partial<SceneObject>) => {
     onChange({ ...project, scene: project.scene.map((object) => object.id === id ? { ...object, ...change } : object) });
@@ -429,7 +459,10 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
       const sceneSummary = project.scene.map((object) =>
         `${object.name} (${object.kind}) at ${object.position.join(",")}`,
       ).join("; ");
-      const result = await askGemini(geminiKey.trim(), prompt, aiMessages, sceneSummary);
+      const selectedContext = selectedObject
+        ? `Selected object: ${selectedObject.name}; type: ${selectedObject.kind}; model file: ${selectedObject.modelName ?? "none"}; position: ${selectedObject.position.join(",")};`
+        : "No object is selected.";
+      const result = await askGemini(geminiKey.trim(), geminiModel, prompt, aiMessages, `${sceneSummary}\n${selectedContext}`);
       setAiMessages((messages) => [...messages, { role: "assistant", content: result.reply }]);
       if (result.sceneObjects?.length) {
         const generated = result.sceneObjects.map((item, index): SceneObject => ({
@@ -465,6 +498,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     try {
       const result = await askGemini(
         geminiKey.trim(),
+        geminiModel,
         `Write one in-character horror game greeting and one short player response suggestion.
 Personality: ${npc.personality}
 Greeting style: ${npc.greeting}
@@ -541,10 +575,21 @@ Knowledge: ${npc.knowledge}`,
         </section>
         {aiOpen && <aside className="ai-assistant-panel">
           <div className="panel-title"><span><Bot size={13} /> GEMINI ASSISTANT</span><button className="tiny-icon-button" onClick={() => setAiOpen(false)} aria-label="Close AI"><X size={15} /></button></div>
-          <label className="ai-key-row"><span>SESSION API KEY</span><input type="password" value={geminiKey} onChange={(event) => {
+          <label className="ai-key-row"><span>LOCAL API KEY · STORED ON THIS DEVICE</span><input type="password" value={geminiKey} onChange={(event) => {
             setGeminiKey(event.target.value);
-            sessionStorage.setItem("ironcat-gemini-key", event.target.value);
           }} placeholder="AIza..." /></label>
+          <div className="ai-settings-row">
+            <label><span>AI MODEL</span><select value={geminiModel} onChange={(event) => setGeminiModel(event.target.value)}>
+              <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+              <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+            </select></label>
+            <label className="ai-autosave-toggle"><input type="checkbox" checked={aiAutosave} onChange={(event) => setAiAutosave(event.target.checked)} /> Auto-save chat</label>
+          </div>
+          <div className="ai-selected-context">
+            <Cuboid size={12} />
+            <span>{selectedObject ? `Selected: ${selectedObject.name}${selectedObject.modelName ? ` · ${selectedObject.modelName}` : ""}` : "No 3D object selected"}</span>
+          </div>
           <div className="ai-messages">
             {aiMessages.length === 0 ? <div className="ai-empty"><WandSparkles size={20} /><b>Build with Gemini</b><span>Try: “Add a cabin, 6 pine trees, fog, and red lights.”</span></div> :
               aiMessages.map((message, index) => <div key={index} className={`ai-message ai-message-${message.role}`}><span>{message.role === "assistant" ? "GEMINI" : "YOU"}</span><p>{message.content}</p></div>)}
@@ -553,6 +598,16 @@ Knowledge: ${npc.knowledge}`,
             <input value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="Describe a scene or ask for dialogue..." disabled={aiBusy} />
             <button type="submit" disabled={aiBusy || !aiPrompt.trim()} title="Send"><Send size={14} /></button>
           </form>
+          <div className="ai-chat-footer">
+            <span>{aiSavedAt ? `Saved ${aiSavedAt}` : aiAutosave ? "Auto-save ready" : "Auto-save off"}</span>
+            <button onClick={() => {
+              setAiMessages([]);
+              localStorage.removeItem(`ironcat-ai-chat:${project.id}`);
+              localStorage.removeItem(`ironcat-ai-saved:${project.id}`);
+              setAiSavedAt("");
+              onNotice("AI chat history cleared.");
+            }}>Clear chat</button>
+          </div>
         </aside>}
         <aside className="inspector-panel">
           <div className="panel-title"><span>INSPECTOR</span><button className="tiny-icon-button"><MoreHorizontal size={16} /></button></div>

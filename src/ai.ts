@@ -18,7 +18,13 @@ export interface GeminiSceneResponse {
   sceneObjects?: GeneratedSceneObject[];
 }
 
-export async function askGemini(apiKey: string, prompt: string, history: GeminiMessage[], projectSummary: string): Promise<GeminiSceneResponse> {
+export async function askGemini(
+  apiKey: string,
+  modelId: string,
+  prompt: string,
+  history: GeminiMessage[],
+  projectSummary: string,
+): Promise<GeminiSceneResponse> {
   const body = {
     contents: [
       ...history.map((message) => ({
@@ -43,7 +49,7 @@ Return sceneObjects as [] when no scene change is requested. Do not add markdown
   };
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },

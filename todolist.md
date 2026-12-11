@@ -25,6 +25,11 @@
 - ✅ **Object components:** Camera, Rigidbody, Collider, Character Controller, Audio, Health ও Script
 - ✅ **Parent/child hierarchy:** Inspector থেকে object parent ও nested transform
 - ✅ **Sandbox script editor:** JavaScript sandbox iframe, allowlisted controls ও engine transform API
+- ✅ **Persistent AI API key:** Browser-local API key safely retained for the user's session/device
+- ✅ **Selectable Gemini model:** Flash/Pro model selection saved locally
+- ✅ **AI chat autosave:** Per-project chat history and last-saved time
+- ✅ **Selected 3D model context:** Chat understands selected model name, file, type and position
+- ✅ **Model name persistence:** Imported model name and file name saved with the project
 
 ## ⏳ পরের ধাপ
 
