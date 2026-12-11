@@ -9,7 +9,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { ModelAnimation, Project, PrimitiveKind, SceneObject, SceneObjectKind } from "./types";
+import type {
+  CameraConfig, CameraMode, ComponentKind, ModelAnimation, Project, PrimitiveKind,
+  SceneComponent, SceneObject, SceneObjectKind,
+} from "./types";
 import { projectStorage } from "./storage";
 import { createProject, templates } from "./templates";
 import { askGemini, type GeminiMessage } from "./ai";
@@ -318,11 +321,21 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   const [aiBusy, setAiBusy] = useState(false);
   const [geminiKey, setGeminiKey] = useState(() => sessionStorage.getItem("ironcat-gemini-key") ?? "");
   const [aiMessages, setAiMessages] = useState<GeminiMessage[]>([]);
+  const [componentMenu, setComponentMenu] = useState(false);
   const modelInputRef = useRef<HTMLInputElement>(null);
+  const animationInputRef = useRef<HTMLInputElement>(null);
   const selectedObject = project.scene.find((object) => object.id === selection) ?? null;
 
   const changeObject = (id: string, change: Partial<SceneObject>) => {
     onChange({ ...project, scene: project.scene.map((object) => object.id === id ? { ...object, ...change } : object) });
+  };
+  const changeComponent = (componentId: string, change: Partial<SceneComponent>) => {
+    if (!selectedObject) return;
+    changeObject(selectedObject.id, {
+      components: (selectedObject.components ?? []).map((component) =>
+        component.id === componentId ? { ...component, ...change } : component,
+      ),
+    });
   };
   const addObject = (kind: PrimitiveKind) => {
     const object = initialObject(kind, project.scene.filter((item) => item.kind === kind).length);
@@ -359,6 +372,48 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     };
     reader.onerror = () => onNotice("Could not read the selected model.");
     reader.readAsDataURL(file);
+  };
+  const importAnimationFile = (file: File) => {
+    if (!selectedObject || selectedObject.kind !== "model") {
+      onNotice("Select an imported 3D model first.");
+      return;
+    }
+    if (!/\.glb$/i.test(file.name)) {
+      onNotice("Animation files must be .glb.");
+      return;
+    }
+    if (file.size > 80 * 1024 * 1024) {
+      onNotice("This animation file is larger than the 80 MB browser limit.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      changeObject(selectedObject.id, {
+        animationFileUrl: String(reader.result),
+        animationFileName: file.name,
+      });
+      onNotice(`Animation file attached: ${file.name}`);
+    };
+    reader.onerror = () => onNotice("Could not read the animation file.");
+    reader.readAsDataURL(file);
+  };
+  const addComponent = (kind: ComponentKind) => {
+    if (!selectedObject) return;
+    const id = crypto.randomUUID();
+    const component: SceneComponent = {
+      id,
+      kind,
+      enabled: true,
+      ...(kind === "rigidbody" ? { physics: { enabled: true, gravity: 9.81, mass: 1, friction: 0.5, restitution: 0.1, collider: "box", isKinematic: false } } : {}),
+      ...(kind === "collider" ? { physics: { enabled: true, gravity: 0, mass: 0, friction: 0.5, restitution: 0, collider: "box", isKinematic: true } } : {}),
+      ...(kind === "character-controller" ? { speed: 4, jumpSpeed: 6 } : {}),
+      ...(kind === "camera" ? { cameraMode: "tps", speed: 4 } : {}),
+      ...(kind === "health" ? { health: 100, maxHealth: 100 } : {}),
+      ...(kind === "audio" ? { volume: 0.8 } : {}),
+      ...(kind === "script" ? { script: { enabled: true, name: "PlayerController", code: "// Safe sandbox API\n// Messages can set object transform through the engine runtime.\nupdate = (dt, controls) => {\n  // Example: controls.w, controls.a, controls.s, controls.d\n};" } } : {}),
+    };
+    changeObject(selectedObject.id, { components: [...(selectedObject.components ?? []), component] });
+    setComponentMenu(false);
   };
   const runGemini = async () => {
     const prompt = aiPrompt.trim();
@@ -446,6 +501,15 @@ Knowledge: ${npc.knowledge}`,
         <div className="scene-title"><span className="scene-status-dot" /> Main Scene</div>
         <div className="toolbar-right">
           <button className={`ai-toolbar-button ${aiOpen ? "ai-toolbar-active" : ""}`} onClick={() => setAiOpen(!aiOpen)} title="Gemini AI assistant"><WandSparkles size={15} /> AI</button>
+          <select className="camera-mode-select" value={project.camera?.mode ?? "custom"} onChange={(event) => onChange({
+            ...project,
+            camera: { ...(project.camera ?? { mode: "custom", fieldOfView: 48, near: 0.1, far: 1000, smooth: 0.12, offset: [0, 2.2, 7], sensitivity: 0.002 }), mode: event.target.value as CameraMode },
+          })} title="Camera mode">
+            <option value="fps">FPS Camera</option>
+            <option value="tps">TPS Camera</option>
+            <option value="topdown">Top Down</option>
+            <option value="custom">Custom Orbit</option>
+          </select>
           <div className="add-menu-anchor"><button className="add-object-button" onClick={() => setPrimitiveMenu(!primitiveMenu)}><Plus size={15} /> Create <ChevronDown size={13} /></button>
             {primitiveMenu && <div className="action-menu primitive-menu">
               <button onClick={() => modelInputRef.current?.click()}><Cuboid size={14} /> Import 3D model</button>
@@ -468,7 +532,7 @@ Knowledge: ${npc.knowledge}`,
         </aside>
         <section className="viewport-panel">
           <div className="viewport-label"><span><Grid2X2 size={13} /> PERSPECTIVE</span><span>SHADING: LIT</span></div>
-          <ThreeViewport sceneObjects={project.scene} selection={selection} mode={transformMode} playing={playing} onSelect={setSelection} onTransform={(id, transform) => {
+          <ThreeViewport sceneObjects={project.scene} selection={selection} mode={transformMode} playing={playing} cameraConfig={project.camera} onSelect={setSelection} onTransform={(id, transform) => {
             const scene = project.scene.map((object) => object.id === id ? { ...object, ...transform } : object);
             onChange({ ...project, scene });
           }} />
@@ -511,6 +575,12 @@ Knowledge: ${npc.knowledge}`,
             </InspectorSection>
             {selectedObject.kind === "model" && <InspectorSection title="Model Animations" icon={<Play size={13} />}>
               <div className="model-file-row"><span>{selectedObject.modelName || "No model imported"}</span></div>
+              <div className="model-file-row animation-source"><span>{selectedObject.animationFileName || "No separate animation GLB"}</span><button onClick={() => animationInputRef.current?.click()}><Plus size={12} /> Attach GLB</button></div>
+              <input ref={animationInputRef} type="file" accept=".glb" hidden onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) importAnimationFile(file);
+                event.target.value = "";
+              }} />
               {(selectedObject.animations ?? []).map((animation) => <div className="animation-row" key={animation.id}>
                 <input value={animation.name} aria-label="Animation name" onChange={(event) => {
                   const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, name: event.target.value } : item);
@@ -518,6 +588,14 @@ Knowledge: ${npc.knowledge}`,
                 }} />
                 <input value={animation.clipName} aria-label="Animation clip name" onChange={(event) => {
                   const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, clipName: event.target.value } : item);
+                  changeObject(selectedObject.id, { animations });
+                }} />
+                <label title="Loop"><input type="checkbox" checked={animation.loop} onChange={(event) => {
+                  const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, loop: event.target.checked } : item);
+                  changeObject(selectedObject.id, { animations });
+                }} /></label>
+                <input className="animation-speed" type="number" min="0.05" max="5" step="0.05" value={animation.speed} aria-label="Animation speed" onChange={(event) => {
+                  const animations = (selectedObject.animations ?? []).map((item) => item.id === animation.id ? { ...item, speed: Number(event.target.value) } : item);
                   changeObject(selectedObject.id, { animations });
                 }} />
                 <label title="Enabled"><input type="checkbox" checked={animation.enabled} onChange={(event) => {
@@ -551,6 +629,46 @@ Knowledge: ${npc.knowledge}`,
                 <button className="generate-npc-button" disabled={aiBusy} onClick={() => void generateNpcDialogue()}><WandSparkles size={13} /> Generate dialogue with Gemini</button>
               </>}
             </InspectorSection>
+            <InspectorSection title="Runtime Camera" icon={<Grid2X2 size={13} />}>
+              <label className="component-field"><span>Mode</span><select value={project.camera?.mode ?? "custom"} onChange={(event) => onChange({ ...project, camera: { ...(project.camera ?? { mode: "custom", fieldOfView: 48, near: 0.1, far: 1000, smooth: 0.12, offset: [0, 2.2, 7], sensitivity: 0.002 }), mode: event.target.value as CameraMode } })}><option value="fps">FPS</option><option value="tps">TPS</option><option value="topdown">Top Down</option><option value="custom">Custom Orbit</option></select></label>
+              <label className="component-field"><span>Field of view</span><input type="number" min="20" max="140" value={project.camera?.fieldOfView ?? 48} onChange={(event) => onChange({ ...project, camera: { ...(project.camera ?? { mode: "custom", fieldOfView: 48, near: 0.1, far: 1000, smooth: 0.12, offset: [0, 2.2, 7], sensitivity: 0.002 }), fieldOfView: Number(event.target.value) } })} /></label>
+              <label className="component-field"><span>Smoothing</span><input type="range" min="0.02" max="0.5" step="0.01" value={project.camera?.smooth ?? 0.12} onChange={(event) => onChange({ ...project, camera: { ...(project.camera ?? { mode: "custom", fieldOfView: 48, near: 0.1, far: 1000, smooth: 0.12, offset: [0, 2.2, 7], sensitivity: 0.002 }), smooth: Number(event.target.value) } })} /></label>
+            </InspectorSection>
+            <InspectorSection title="Hierarchy Parent" icon={<Layers3 size={13} />}>
+              <label className="npc-field"><span>Parent object</span><select value={selectedObject.parentId ?? ""} onChange={(event) => changeObject(selectedObject.id, { parentId: event.target.value || undefined })}>
+                <option value="">Scene Root</option>
+                {project.scene.filter((object) => object.id !== selectedObject.id).map((object) => <option key={object.id} value={object.id}>{object.name}</option>)}
+              </select></label>
+              {selectedObject.parentId && <div className="parent-note">This object moves and transforms with its parent.</div>}
+            </InspectorSection>
+            <InspectorSection title="Components" icon={<Cuboid size={13} />}>
+              {(selectedObject.components ?? []).map((component) => <div className="component-card" key={component.id}>
+                <div className="component-card-title"><label><input type="checkbox" checked={component.enabled} onChange={(event) => changeComponent(component.id, { enabled: event.target.checked })} /> {component.kind}</label><button title="Remove component" onClick={() => changeObject(selectedObject.id, { components: (selectedObject.components ?? []).filter((item) => item.id !== component.id) })}><X size={12} /></button></div>
+                {component.kind === "character-controller" && <>
+                  <label className="component-field"><span>Move speed</span><input type="number" min="0" step="0.1" value={component.speed ?? 4} onChange={(event) => changeComponent(component.id, { speed: Number(event.target.value) })} /></label>
+                  <label className="component-field"><span>Jump speed</span><input type="number" min="0" step="0.1" value={component.jumpSpeed ?? 6} onChange={(event) => changeComponent(component.id, { jumpSpeed: Number(event.target.value) })} /></label>
+                </>}
+                {component.physics && <div className="physics-fields">
+                  <label><span>Gravity</span><input type="number" step="0.1" value={component.physics.gravity} onChange={(event) => changeComponent(component.id, { physics: { ...component.physics!, gravity: Number(event.target.value) } })} /></label>
+                  <label><span>Mass</span><input type="number" min="0" step="0.1" value={component.physics.mass} onChange={(event) => changeComponent(component.id, { physics: { ...component.physics!, mass: Number(event.target.value) } })} /></label>
+                  <label><span>Collider</span><select value={component.physics.collider} onChange={(event) => changeComponent(component.id, { physics: { ...component.physics!, collider: event.target.value as "box" | "sphere" | "capsule" } })}><option value="box">Box</option><option value="sphere">Sphere</option><option value="capsule">Capsule</option></select></label>
+                  <label><span>Kinematic</span><input type="checkbox" checked={component.physics.isKinematic} onChange={(event) => changeComponent(component.id, { physics: { ...component.physics!, isKinematic: event.target.checked } })} /></label>
+                </div>}
+                {component.kind === "health" && <div className="component-field-grid">
+                  <label><span>Health</span><input type="number" min="0" value={component.health ?? 100} onChange={(event) => changeComponent(component.id, { health: Number(event.target.value) })} /></label>
+                  <label><span>Max</span><input type="number" min="1" value={component.maxHealth ?? 100} onChange={(event) => changeComponent(component.id, { maxHealth: Number(event.target.value) })} /></label>
+                </div>}
+                {component.kind === "camera" && <label className="component-field"><span>Camera mode</span><select value={component.cameraMode ?? "tps"} onChange={(event) => changeComponent(component.id, { cameraMode: event.target.value as CameraMode })}><option value="fps">FPS</option><option value="tps">TPS</option><option value="topdown">Top Down</option><option value="custom">Custom</option></select></label>}
+                {component.kind === "audio" && <label className="component-field"><span>Volume</span><input type="range" min="0" max="1" step="0.05" value={component.volume ?? 0.8} onChange={(event) => changeComponent(component.id, { volume: Number(event.target.value) })} /></label>}
+                {component.script && <label className="script-editor"><span>JavaScript sandbox</span><textarea rows={8} value={component.script.code} spellCheck={false} onChange={(event) => changeComponent(component.id, { script: { ...component.script!, code: event.target.value } })} /></label>}
+              </div>)}
+              <div className="component-add-anchor">
+                <button className="add-component-button" onClick={() => setComponentMenu(!componentMenu)}><Plus size={14} /> Add component</button>
+                {componentMenu && <div className="action-menu component-menu">
+                  {(["camera", "rigidbody", "collider", "character-controller", "audio", "health", "script"] as ComponentKind[]).map((kind) => <button key={kind} onClick={() => addComponent(kind)}>{kind}</button>)}
+                </div>}
+              </div>
+            </InspectorSection>
           </> : <div className="no-selection"><Box size={22} /><span>Select an object to inspect its properties.</span></div>}
         </aside>
       </div>
@@ -563,14 +681,14 @@ function InspectorSection({ title, icon, children }: { title: string; icon: Reac
   return <section className="inspector-section"><div className="inspector-section-title"><ChevronDown size={13} />{icon}<span>{title}</span><MoreHorizontal size={14} /></div>{children}</section>;
 }
 
-function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTransform }: {
-  sceneObjects: SceneObject[]; selection: string | null; mode: TransformMode; playing: boolean; onSelect: (id: string | null) => void;
+function ThreeViewport({ sceneObjects, selection, mode, playing, cameraConfig, onSelect, onTransform }: {
+  sceneObjects: SceneObject[]; selection: string | null; mode: TransformMode; playing: boolean; cameraConfig?: CameraConfig; onSelect: (id: string | null) => void;
   onTransform: (id: string, transform: Pick<SceneObject, "position" | "rotation" | "scale">) => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const apiRef = useRef<{ scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer; controls: OrbitControls; transform: TransformControls; objects: Map<string, THREE.Object3D>; mixers: Map<string, THREE.AnimationMixer>; modelUrls: Map<string, string>; loadingModels: Set<string> } | null>(null);
-  const latestRef = useRef({ onSelect, onTransform });
-  latestRef.current = { onSelect, onTransform };
+  const apiRef = useRef<{ scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer; controls: OrbitControls; transform: TransformControls; objects: Map<string, THREE.Object3D>; mixers: Map<string, THREE.AnimationMixer>; modelUrls: Map<string, string>; animationUrls: Map<string, string>; loadingModels: Set<string>; physicsVelocity: Map<string, THREE.Vector3>; scriptFrames: Map<string, HTMLIFrameElement> } | null>(null);
+  const latestRef = useRef({ onSelect, onTransform, sceneObjects, playing, cameraConfig });
+  latestRef.current = { onSelect, onTransform, sceneObjects, playing, cameraConfig };
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -615,8 +733,11 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
     const objects = new Map<string, THREE.Object3D>();
     const mixers = new Map<string, THREE.AnimationMixer>();
     const modelUrls = new Map<string, string>();
+    const animationUrls = new Map<string, string>();
     const loadingModels = new Set<string>();
-    apiRef.current = { scene, camera, renderer, controls, transform, objects, mixers, modelUrls, loadingModels };
+    const physicsVelocity = new Map<string, THREE.Vector3>();
+    const scriptFrames = new Map<string, HTMLIFrameElement>();
+    apiRef.current = { scene, camera, renderer, controls, transform, objects, mixers, modelUrls, animationUrls, loadingModels, physicsVelocity, scriptFrames };
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -625,15 +746,93 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(Array.from(objects.values()));
+      const hits = raycaster.intersectObjects(Array.from(objects.values()), true);
       latestRef.current.onSelect(hits[0]?.object.userData.objectId as string | undefined ?? null);
     };
     renderer.domElement.addEventListener("pointerdown", click);
+    const keys = new Set<string>();
+    const keyDown = (event: KeyboardEvent) => keys.add(event.code);
+    const keyUp = (event: KeyboardEvent) => keys.delete(event.code);
+    window.addEventListener("keydown", keyDown);
+    window.addEventListener("keyup", keyUp);
+    const scriptMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; objectId?: string; position?: number[]; rotation?: number[]; scale?: number[] };
+      if (data?.type !== "ironcat-script" || !data.objectId) return;
+      const runtimeObject = objects.get(data.objectId);
+      if (!runtimeObject) return;
+      if (Array.isArray(data.position) && data.position.length === 3 && data.position.every(Number.isFinite)) runtimeObject.position.set(data.position[0], data.position[1], data.position[2]);
+      if (Array.isArray(data.rotation) && data.rotation.length === 3 && data.rotation.every(Number.isFinite)) runtimeObject.rotation.set(data.rotation[0], data.rotation[1], data.rotation[2]);
+      if (Array.isArray(data.scale) && data.scale.length === 3 && data.scale.every(Number.isFinite)) runtimeObject.scale.set(data.scale[0], data.scale[1], data.scale[2]);
+    };
+    window.addEventListener("message", scriptMessage);
     let frame = 0;
     const clock = new THREE.Clock();
     const render = () => {
       frame = requestAnimationFrame(render);
       const delta = clock.getDelta();
+      if (latestRef.current.playing) {
+        const runtimeObjects = latestRef.current.sceneObjects;
+        for (const item of runtimeObjects) {
+          const runtimeObject = objects.get(item.id);
+          if (!runtimeObject) continue;
+          const controller = item.components?.find((component) => component.kind === "character-controller" && component.enabled);
+          if (controller) {
+            const speed = controller.speed ?? 4;
+            const forward = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
+            const right = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
+            if (forward || right) {
+              runtimeObject.position.x += right * speed * delta;
+              runtimeObject.position.z -= forward * speed * delta;
+              runtimeObject.rotation.y = Math.atan2(right, forward);
+            }
+          }
+          for (const scriptComponent of item.components ?? []) {
+            if (scriptComponent.kind !== "script" || !scriptComponent.enabled || !scriptComponent.script?.enabled) continue;
+            const frame = apiRef.current?.scriptFrames.get(`${item.id}:${scriptComponent.id}`);
+            frame?.contentWindow?.postMessage({
+              type: "ironcat-script-run",
+              dt: delta,
+              controls: {
+                w: keys.has("KeyW"), s: keys.has("KeyS"), a: keys.has("KeyA"), d: keys.has("KeyD"),
+                space: keys.has("Space"), shift: keys.has("ShiftLeft"),
+              },
+            }, "*");
+          }
+          const rigidBody = item.components?.find((component) => component.enabled && component.physics && (component.kind === "rigidbody"));
+          if (rigidBody?.physics && !rigidBody.physics.isKinematic) {
+            let velocity = physicsVelocity.get(item.id) ?? new THREE.Vector3();
+            velocity.y -= rigidBody.physics.gravity * delta;
+            runtimeObject.position.addScaledVector(velocity, delta);
+            const ground = -0.06 + runtimeObject.scale.y * 0.5;
+            if (runtimeObject.position.y < ground) {
+              runtimeObject.position.y = ground;
+              velocity.y = -velocity.y * rigidBody.physics.restitution;
+              if (Math.abs(velocity.y) < 0.08) velocity.y = 0;
+            }
+            physicsVelocity.set(item.id, velocity);
+          }
+        }
+        const cameraTarget = selection ? objects.get(selection) : undefined;
+        const runtimeCamera = latestRef.current.cameraConfig ?? cameraConfig;
+        const mode = runtimeCamera?.mode ?? "custom";
+        if (cameraTarget && mode !== "custom") {
+          const targetPosition = cameraTarget.getWorldPosition(new THREE.Vector3());
+          if (mode === "fps") {
+            const desired = targetPosition.clone().add(new THREE.Vector3(0, 1.55, 0));
+            camera.position.lerp(desired, runtimeCamera?.smooth ?? 0.12);
+            camera.lookAt(targetPosition.clone().add(new THREE.Vector3(0, 1.3, -1)));
+          } else if (mode === "tps") {
+            const offset = new THREE.Vector3(...(runtimeCamera?.offset ?? [0, 2.2, 7]));
+            const desired = targetPosition.clone().add(offset);
+            camera.position.lerp(desired, runtimeCamera?.smooth ?? 0.12);
+            camera.lookAt(targetPosition.clone().add(new THREE.Vector3(0, 1.1, 0)));
+          } else if (mode === "topdown") {
+            const desired = targetPosition.clone().add(new THREE.Vector3(0, 12, 7));
+            camera.position.lerp(desired, runtimeCamera?.smooth ?? 0.12);
+            camera.lookAt(targetPosition);
+          }
+        }
+      }
       for (const mixer of mixers.values()) mixer.update(delta);
       controls.update();
       renderer.render(scene, camera);
@@ -652,6 +851,10 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("keyup", keyUp);
+      window.removeEventListener("message", scriptMessage);
+      for (const frame of scriptFrames.values()) frame.remove();
       renderer.domElement.removeEventListener("pointerdown", click);
       controls.dispose();
       transform.dispose();
@@ -672,6 +875,12 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
     const api = apiRef.current;
     if (!api) return;
     const { scene, objects } = api;
+    if (cameraConfig) {
+      api.camera.fov = cameraConfig.fieldOfView;
+      api.camera.near = cameraConfig.near;
+      api.camera.far = cameraConfig.far;
+      api.camera.updateProjectionMatrix();
+    }
     const activeIds = new Set(sceneObjects.map((object) => object.id));
     for (const [id, object] of objects) {
       if (!activeIds.has(id)) {
@@ -687,7 +896,10 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
         api.mixers.get(id)?.stopAllAction();
         api.mixers.delete(id);
         api.modelUrls.delete(id);
+        api.animationUrls.delete(id);
         api.loadingModels.delete(id);
+        api.scriptFrames.get(id)?.remove();
+        api.scriptFrames.delete(id);
       }
     }
     for (const item of sceneObjects) {
@@ -711,15 +923,17 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
             scene.add(group);
             const mixer = new THREE.AnimationMixer(group);
             api.mixers.set(item.id, mixer);
-            group.userData.animationClips = gltf.animations;
-            for (const animation of item.animations ?? []) {
-              const clip = gltf.animations.find((candidate) => candidate.name === animation.clipName);
-              if (clip && animation.enabled) {
-                const action = mixer.clipAction(clip);
-                action.setLoop(animation.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-                action.timeScale = animation.speed;
-                action.play();
-              }
+            const applyAnimationClips = (clips: THREE.AnimationClip[]) => {
+              group.userData.animationClips = clips;
+              group.userData.animationSignature = "";
+            };
+            applyAnimationClips(gltf.animations);
+            if (item.animationFileUrl) {
+              void fetch(item.animationFileUrl).then((response) => response.arrayBuffer()).then((buffer) => {
+                loader.parse(buffer, "", (animationGltf) => {
+                  applyAnimationClips([...gltf.animations, ...animationGltf.animations]);
+                }, () => undefined);
+              }).catch(() => undefined);
             }
           }, undefined, () => {
             api.loadingModels.delete(item.id);
@@ -751,6 +965,12 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
       object.rotation.set(...item.rotation);
       object.scale.set(...item.scale);
       object.visible = item.visible;
+      if (item.parentId) {
+        const parent = objects.get(item.parentId);
+        if (parent && parent !== object) parent.add(object);
+      } else if (object.parent !== scene) {
+        scene.add(object);
+      }
       if (item.kind === "model") {
         const mixer = api.mixers.get(item.id);
         const clips = object.userData.animationClips as THREE.AnimationClip[] | undefined;
@@ -774,13 +994,46 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
       object.traverse((child) => {
         if (child instanceof THREE.Mesh) (child.material as THREE.MeshStandardMaterial).color?.set(item.color);
       });
+      const scripts = (item.components ?? []).filter((component) => component.kind === "script" && component.enabled && component.script?.enabled);
+      for (const component of scripts) {
+        const script = component.script!;
+        let frame = api.scriptFrames.get(`${item.id}:${component.id}`);
+        const signature = `${item.id}:${script.code}`;
+        if (!frame || frame.dataset.signature !== signature) {
+          frame?.remove();
+          frame = document.createElement("iframe");
+          frame.dataset.signature = signature;
+          frame.sandbox.add("allow-scripts");
+          frame.style.display = "none";
+          frame.srcdoc = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; media-src 'none';"></head><body><script>
+const objectId=${JSON.stringify(item.id)};
+const engine={
+ setPosition:(x,y,z)=>parent.postMessage({type:"ironcat-script",objectId,position:[x,y,z]},"*"),
+ setRotation:(x,y,z)=>parent.postMessage({type:"ironcat-script",objectId,rotation:[x,y,z]},"*"),
+ setScale:(x,y,z)=>parent.postMessage({type:"ironcat-script",objectId,scale:[x,y,z]})
+};
+window.addEventListener("message",(event)=>{
+ if(event.data?.type!=="ironcat-script-run") return;
+ try{
+  const factory=new Function("dt","controls","engine",${JSON.stringify(`${script.code}\n;return typeof update==='function'?update:null;`).replace(/<\/script/gi,"<\\/script")});
+  const update=factory(event.data.dt,event.data.controls,engine);
+  if(typeof update==="function") update(event.data.dt,event.data.controls,engine);
+ }catch(error){
+  parent.postMessage({type:"ironcat-script-error",objectId,message:String(error)},"*");
+ }
+});
+</script></body></html>`;
+          mountRef.current?.appendChild(frame);
+          api.scriptFrames.set(`${item.id}:${component.id}`, frame);
+        }
+      }
     }
     const selected = selection ? objects.get(selection) : undefined;
     if (selected) api.transform.attach(selected);
     else api.transform.detach();
     api.transform.setMode(mode);
     api.controls.enabled = !playing && !api.transform.dragging;
-  }, [sceneObjects, selection, mode, playing]);
+  }, [sceneObjects, selection, mode, playing, cameraConfig]);
 
   return <div className="viewport-canvas" ref={mountRef} />;
 }

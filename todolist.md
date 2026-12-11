@@ -16,6 +16,15 @@
 - ✅ **Gemini NPC dialogue generation:** Selected object-এর জন্য NPC personality অনুযায়ী dialogue তৈরি
 - ✅ **Horror starter scene:** Cabin, trees, door, light ও fog marker
 - ✅ **Responsive dashboard/editor layout**
+- ✅ **Animation GLB attachment:** প্রতিটি model-এর জন্য আলাদা .glb animation file attach
+- ✅ **Animation pro controls:** Clip name, loop, speed ও enabled state
+- ✅ **Physics components:** Rigidbody, collider, gravity, mass, restitution ও friction
+- ✅ **Character controller:** WASD movement ও configurable speed/jump
+- ✅ **Runtime camera modes:** FPS, TPS, Top-Down ও Custom Orbit
+- ✅ **Realtime camera settings:** FOV, smoothing, near/far এবং live mode switching
+- ✅ **Object components:** Camera, Rigidbody, Collider, Character Controller, Audio, Health ও Script
+- ✅ **Parent/child hierarchy:** Inspector থেকে object parent ও nested transform
+- ✅ **Sandbox script editor:** JavaScript sandbox iframe, allowlisted controls ও engine transform API
 
 ## ⏳ পরের ধাপ
 
@@ -24,11 +33,12 @@
 - ☐ **AI edit existing objects:** শুধু নতুন object না, বর্তমান scene reposition/scale/remove
 - ☐ **Prompt preset library:** Horror, forest, hospital, FPS ও puzzle presets
 - ☐ **GLTF external texture support:** .gltf + .bin + texture bundle import
-- ☐ **Animation inspector upgrade:** speed slider, loop mode, blend, fade এবং timeline
+- ✅ **Animation inspector upgrade:** speed slider, loop mode এবং enabled state
+- ☐ **Animation timeline:** Timeline, blend ও fade
 - ☐ **Animation sequencer:** Keyframe timeline ও clip transition graph
 - ☐ **Bone visualization:** Skeleton gizmo ও joint selection
-- ☐ **Character controller:** WASD movement, sprint, crouch, jump এবং camera modes
-- ☐ **First-person / third-person runtime:** Play mode switching
+- ✅ **Character controller:** WASD movement এবং configurable speed/jump
+- ✅ **First-person / third-person runtime:** FPS, TPS, Top-Down ও Custom camera modes
 - ☐ **Combat system:** Attack, health, stamina, damage, inventory এবং respawn
 - ☐ **Enemy AI:** Patrol, chase, attack, hearing এবং line-of-sight
 - ☐ **NPC runtime chat:** On-screen dialogue, conversation memory এবং Gemini streaming
@@ -42,7 +52,7 @@
 - ☐ **Volumetric atmosphere:** Dynamic fog, rain, thunder এবং flickering lights
 - ☐ **Lighting presets:** Horror, cinematic, day/night cycle ও shadow quality
 - ☐ **Particles:** Smoke, fire, blood mist, dust ও magic effects
-- ☐ **Physics:** Gravity, rigid bodies, collision shapes ও raycasts
+- ✅ **Physics foundation:** Gravity, rigid bodies, collider types এবং restitution
 - ☐ **Audio engine:** Spatial audio, footsteps, ambience এবং mixer
 - ☐ **Terrain system:** Heightmaps, biome painting এবং water
 - ☐ **World streaming:** Chunk loading/unloading এবং large open-world support

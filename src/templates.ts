@@ -89,5 +89,14 @@ export function createProject(name: string, description: string, templateId: str
     createdAt: now,
     updatedAt: now,
     scene: createStarterScene(templateId),
+    camera: {
+      mode: "custom",
+      fieldOfView: 48,
+      near: 0.1,
+      far: 1000,
+      smooth: 0.12,
+      offset: [0, 2.2, 7],
+      sensitivity: 0.002,
+    },
   };
 }

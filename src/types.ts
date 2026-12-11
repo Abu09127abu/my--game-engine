@@ -1,5 +1,48 @@
 export type PrimitiveKind = "box" | "sphere" | "plane" | "cylinder" | "cone" | "torus";
 export type SceneObjectKind = PrimitiveKind | "model";
+export type CameraMode = "fps" | "tps" | "topdown" | "custom";
+export type ComponentKind = "camera" | "rigidbody" | "collider" | "character-controller" | "audio" | "health" | "script";
+
+export interface PhysicsConfig {
+  enabled: boolean;
+  gravity: number;
+  mass: number;
+  friction: number;
+  restitution: number;
+  collider: "box" | "sphere" | "capsule";
+  isKinematic: boolean;
+}
+
+export interface ScriptConfig {
+  enabled: boolean;
+  name: string;
+  code: string;
+}
+
+export interface SceneComponent {
+  id: string;
+  kind: ComponentKind;
+  enabled: boolean;
+  physics?: PhysicsConfig;
+  script?: ScriptConfig;
+  cameraMode?: CameraMode;
+  speed?: number;
+  jumpSpeed?: number;
+  health?: number;
+  maxHealth?: number;
+  audioUrl?: string;
+  volume?: number;
+}
+
+export interface CameraConfig {
+  mode: CameraMode;
+  fieldOfView: number;
+  near: number;
+  far: number;
+  smooth: number;
+  offset: [number, number, number];
+  sensitivity: number;
+}
 
 export interface ModelAnimation {
   id: string;
@@ -31,6 +74,10 @@ export interface SceneObject {
   modelUrl?: string;
   modelName?: string;
   animations?: ModelAnimation[];
+  animationFileUrl?: string;
+  animationFileName?: string;
+  parentId?: string;
+  components?: SceneComponent[];
   npcAi?: NpcAIConfig;
 }
 
@@ -42,4 +89,5 @@ export interface Project {
   createdAt: number;
   updatedAt: number;
   scene: SceneObject[];
+  camera?: CameraConfig;
 }
