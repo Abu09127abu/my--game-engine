@@ -162,6 +162,7 @@ export default function App() {
       <Editor
         project={activeProject}
         notice={notice}
+        onNotice={setNotice}
         onChange={setActiveProject}
         onSave={saveProject}
         onBack={() => { setMode("dashboard"); setNotice(""); }}
@@ -301,8 +302,8 @@ function CreateProjectModal({ onClose, onCreate }: {
   );
 }
 
-function Editor({ project, notice, onChange, onSave, onBack }: {
-  project: Project; notice: string; onChange: (project: Project) => void; onSave: () => void; onBack: () => void;
+function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
+  project: Project; notice: string; onNotice: (message: string) => void; onChange: (project: Project) => void; onSave: () => void; onBack: () => void;
 }) {
   const [selection, setSelection] = useState<string | null>(project.scene[0]?.id ?? null);
   const [transformMode, setTransformMode] = useState<TransformMode>("translate");
@@ -384,7 +385,7 @@ function Editor({ project, notice, onChange, onSave, onBack }: {
               <label className="property-row"><span>Material color</span><input className="color-input" type="color" value={selectedObject.color} onChange={(event) => changeObject(selectedObject.id, { color: event.target.value })} /></label>
               <label className="property-row"><span>Visible</span><input type="checkbox" checked={selectedObject.visible} onChange={(event) => changeObject(selectedObject.id, { visible: event.target.checked })} /></label>
             </InspectorSection>
-            <button className="add-component-button" onClick={() => setNotice("Component registry is part of the next editor phase.")}><Plus size={14} /> Add component</button>
+            <button className="add-component-button" onClick={() => onNotice("Component registry is part of the next editor phase.")}><Plus size={14} /> Add component</button>
           </> : <div className="no-selection"><Box size={22} /><span>Select an object to inspect its properties.</span></div>}
         </aside>
       </div>
@@ -535,7 +536,8 @@ function ThreeViewport({ sceneObjects, selection, mode, playing, onSelect, onTra
       (mesh.material as THREE.MeshStandardMaterial).color.set(item.color);
     }
     const selected = selection ? objects.get(selection) : undefined;
-    api.transform.attach(selected ?? null);
+    if (selected) api.transform.attach(selected);
+    else api.transform.detach();
     api.transform.setMode(mode);
     api.controls.enabled = !playing && !api.transform.dragging;
   }, [sceneObjects, selection, mode, playing]);
