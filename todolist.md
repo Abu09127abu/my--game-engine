@@ -1,0 +1,65 @@
+# IRONCAT ENGINE — Bangla ভবিষ্যৎ উন্নয়ন তালিকা
+
+## ✅ এখন পর্যন্ত সম্পন্ন
+
+- ✅ **গভীর প্রকল্প বিশ্লেষণ:** React, IndexedDB, Three.js ও editor structure পরীক্ষা
+- ✅ **৩D ভিত্তি:** Perspective viewport, grid, orbit camera, transform controls ও shadows
+- ✅ **Primitive editor:** Box, sphere, plane, cylinder, cone, torus তৈরি ও পরিবর্তন
+- ✅ **Scene hierarchy:** Object selection, visibility, rename, delete ও duplicate project
+- ✅ **Local project system:** IndexedDB-এ project save/load/rename/delete
+- ✅ **GLB/GLTF model import:** ব্রাউজার থেকে 80 MB পর্যন্ত model নির্বাচন ও render
+- ✅ **Unlimited model animations:** প্রতিটি imported model-এর জন্য unlimited animation entry
+- ✅ **GLTF animation binding:** Clip name, enabled state, loop ও mixer playback
+- ✅ **Gemini AI assistant:** Session-only API key, chat interface ও generated scene object support
+- ✅ **Gemini scene generation:** AI JSON থেকে primitive scene objects তৈরি
+- ✅ **Runtime NPC AI data:** Personality, greeting, knowledge, enable/disable এবং voice mode
+- ✅ **Gemini NPC dialogue generation:** Selected object-এর জন্য NPC personality অনুযায়ী dialogue তৈরি
+- ✅ **Horror starter scene:** Cabin, trees, door, light ও fog marker
+- ✅ **Responsive dashboard/editor layout**
+
+## ⏳ পরের ধাপ
+
+- ☐ **Secure Gemini backend:** API key server-side proxy ও user quota
+- ☐ **AI scene diff preview:** AI পরিবর্তন apply করার আগে preview/approve
+- ☐ **AI edit existing objects:** শুধু নতুন object না, বর্তমান scene reposition/scale/remove
+- ☐ **Prompt preset library:** Horror, forest, hospital, FPS ও puzzle presets
+- ☐ **GLTF external texture support:** .gltf + .bin + texture bundle import
+- ☐ **Animation inspector upgrade:** speed slider, loop mode, blend, fade এবং timeline
+- ☐ **Animation sequencer:** Keyframe timeline ও clip transition graph
+- ☐ **Bone visualization:** Skeleton gizmo ও joint selection
+- ☐ **Character controller:** WASD movement, sprint, crouch, jump এবং camera modes
+- ☐ **First-person / third-person runtime:** Play mode switching
+- ☐ **Combat system:** Attack, health, stamina, damage, inventory এবং respawn
+- ☐ **Enemy AI:** Patrol, chase, attack, hearing এবং line-of-sight
+- ☐ **NPC runtime chat:** On-screen dialogue, conversation memory এবং Gemini streaming
+- ☐ **Voice dialogue:** Browser Speech-to-Text এবং Text-to-Speech
+- ☐ **Quest system:** Objectives, triggers, rewards এবং quest journal
+- ☐ **Dialogue graph editor:** Branching conversation nodes
+- ☐ **Inventory and loot:** Item, drag/drop, crafting ও weight
+- ☐ **Save / load runtime:** Checkpoints, JSON export এবং player state
+- ☐ **PBR materials:** Roughness, metalness, normal, emissive ও texture maps
+- ☐ **Post-processing:** Fog, bloom, vignette, film grain, color grading ও SSAO
+- ☐ **Volumetric atmosphere:** Dynamic fog, rain, thunder এবং flickering lights
+- ☐ **Lighting presets:** Horror, cinematic, day/night cycle ও shadow quality
+- ☐ **Particles:** Smoke, fire, blood mist, dust ও magic effects
+- ☐ **Physics:** Gravity, rigid bodies, collision shapes ও raycasts
+- ☐ **Audio engine:** Spatial audio, footsteps, ambience এবং mixer
+- ☐ **Terrain system:** Heightmaps, biome painting এবং water
+- ☐ **World streaming:** Chunk loading/unloading এবং large open-world support
+- ☐ **Scripting system:** Visual nodes এবং JavaScript sandbox
+- ☐ **Asset library:** Searchable local/remote asset browser
+- ☐ **Prefab system:** Save/reuse composite objects
+- ☐ **Scene version history:** Snapshot, restore এবং change timeline
+- ☐ **Undo/redo:** Editor-wide transaction history
+- ☐ **Project collaboration:** Accounts, roles এবং realtime cloud sync
+- ☐ **Publishing:** Web export, itch.io export এবং desktop build
+
+## 🚦 বর্তমান priority
+
+1. Gemini backend proxy ও API security
+2. AI scene preview ও existing-object editing
+3. Runtime first/third-person player
+4. Animation timeline ও character controller
+5. NPC chat runtime ও quest system
+6. Physics, audio ও horror post-processing
+7. Publish/export pipeline

@@ -3,6 +3,7 @@ import {
   ArrowDownUp, ArrowLeft, Box, Check, ChevronDown, CircleHelp, Copy, Cuboid,
   FolderOpen, Grid2X2, Home, Layers3, MoreHorizontal, Plus, Search, Settings2, Sparkles,
   Trash2, Triangle, X, Save, Play, RotateCcw, RotateCw, Move3D, Rotate3D, Scaling,
+  Bot, WandSparkles, Send,
 } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -11,6 +12,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { ModelAnimation, Project, PrimitiveKind, SceneObject, SceneObjectKind } from "./types";
 import { projectStorage } from "./storage";
 import { createProject, templates } from "./templates";
+import { askGemini, type GeminiMessage } from "./ai";
 
 type ViewMode = "dashboard" | "editor";
 type TransformMode = "translate" | "rotate" | "scale";
@@ -311,6 +313,11 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
   const [transformMode, setTransformMode] = useState<TransformMode>("translate");
   const [playing, setPlaying] = useState(false);
   const [primitiveMenu, setPrimitiveMenu] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [geminiKey, setGeminiKey] = useState(() => sessionStorage.getItem("ironcat-gemini-key") ?? "");
+  const [aiMessages, setAiMessages] = useState<GeminiMessage[]>([]);
   const modelInputRef = useRef<HTMLInputElement>(null);
   const selectedObject = project.scene.find((object) => object.id === selection) ?? null;
 
@@ -353,6 +360,71 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
     reader.onerror = () => onNotice("Could not read the selected model.");
     reader.readAsDataURL(file);
   };
+  const runGemini = async () => {
+    const prompt = aiPrompt.trim();
+    if (!prompt) return;
+    if (!geminiKey.trim()) {
+      onNotice("Enter a Gemini API key to use the AI assistant.");
+      return;
+    }
+    setAiBusy(true);
+    setAiMessages((messages) => [...messages, { role: "user", content: prompt }]);
+    setAiPrompt("");
+    try {
+      const sceneSummary = project.scene.map((object) =>
+        `${object.name} (${object.kind}) at ${object.position.join(",")}`,
+      ).join("; ");
+      const result = await askGemini(geminiKey.trim(), prompt, aiMessages, sceneSummary);
+      setAiMessages((messages) => [...messages, { role: "assistant", content: result.reply }]);
+      if (result.sceneObjects?.length) {
+        const generated = result.sceneObjects.map((item, index): SceneObject => ({
+          id: crypto.randomUUID(),
+          name: item.name || `AI Object ${index + 1}`,
+          kind: item.kind,
+          position: item.position,
+          rotation: item.rotation,
+          scale: item.scale,
+          color: item.color,
+          visible: item.visible,
+        }));
+        onChange({ ...project, scene: [...project.scene, ...generated] });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Gemini request failed.";
+      setAiMessages((messages) => [...messages, { role: "assistant", content: `Error: ${message}` }]);
+      onNotice(message);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+  const generateNpcDialogue = async () => {
+    if (!selectedObject) return;
+    if (!geminiKey.trim()) {
+      onNotice("Enter a Gemini API key to generate NPC dialogue.");
+      setAiOpen(true);
+      return;
+    }
+    const npc = selectedObject.npcAi;
+    if (!npc) return;
+    setAiBusy(true);
+    try {
+      const result = await askGemini(
+        geminiKey.trim(),
+        `Write one in-character horror game greeting and one short player response suggestion.
+Personality: ${npc.personality}
+Greeting style: ${npc.greeting}
+Knowledge: ${npc.knowledge}`,
+        [],
+        "NPC dialogue generation",
+      );
+      changeObject(selectedObject.id, { npcAi: { ...npc, greeting: result.reply } });
+      onNotice("Gemini generated NPC dialogue.");
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : "NPC dialogue generation failed.");
+    } finally {
+      setAiBusy(false);
+    }
+  };
   const numericInput = (label: string, values: number[], onUpdate: (index: number, value: number) => void) => (
     <div className="vector-row"><span>{label}</span><div>{values.map((value, index) => <label key={index} className={`vector-value vector-${"xyz"[index]}`}><span>{"XYZ"[index]}</span><input type="number" step="0.1" value={Number(value.toFixed(2))} onChange={(event) => onUpdate(index, Number(event.target.value))} /></label>)}</div></div>
   );
@@ -373,6 +445,7 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
         </div>
         <div className="scene-title"><span className="scene-status-dot" /> Main Scene</div>
         <div className="toolbar-right">
+          <button className={`ai-toolbar-button ${aiOpen ? "ai-toolbar-active" : ""}`} onClick={() => setAiOpen(!aiOpen)} title="Gemini AI assistant"><WandSparkles size={15} /> AI</button>
           <div className="add-menu-anchor"><button className="add-object-button" onClick={() => setPrimitiveMenu(!primitiveMenu)}><Plus size={15} /> Create <ChevronDown size={13} /></button>
             {primitiveMenu && <div className="action-menu primitive-menu">
               <button onClick={() => modelInputRef.current?.click()}><Cuboid size={14} /> Import 3D model</button>
@@ -402,6 +475,21 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
           {playing && <div className="play-overlay"><span>▶</span> PLAY MODE PREVIEW <button onClick={() => setPlaying(false)}>Stop</button></div>}
           <div className="viewport-footer"><span><span className="axis-x">X</span> WORLD SPACE</span><span>GRID&nbsp; 1 m</span><span>WEBGL</span></div>
         </section>
+        {aiOpen && <aside className="ai-assistant-panel">
+          <div className="panel-title"><span><Bot size={13} /> GEMINI ASSISTANT</span><button className="tiny-icon-button" onClick={() => setAiOpen(false)} aria-label="Close AI"><X size={15} /></button></div>
+          <label className="ai-key-row"><span>SESSION API KEY</span><input type="password" value={geminiKey} onChange={(event) => {
+            setGeminiKey(event.target.value);
+            sessionStorage.setItem("ironcat-gemini-key", event.target.value);
+          }} placeholder="AIza..." /></label>
+          <div className="ai-messages">
+            {aiMessages.length === 0 ? <div className="ai-empty"><WandSparkles size={20} /><b>Build with Gemini</b><span>Try: “Add a cabin, 6 pine trees, fog, and red lights.”</span></div> :
+              aiMessages.map((message, index) => <div key={index} className={`ai-message ai-message-${message.role}`}><span>{message.role === "assistant" ? "GEMINI" : "YOU"}</span><p>{message.content}</p></div>)}
+          </div>
+          <form className="ai-compose" onSubmit={(event) => { event.preventDefault(); void runGemini(); }}>
+            <input value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="Describe a scene or ask for dialogue..." disabled={aiBusy} />
+            <button type="submit" disabled={aiBusy || !aiPrompt.trim()} title="Send"><Send size={14} /></button>
+          </form>
+        </aside>}
         <aside className="inspector-panel">
           <div className="panel-title"><span>INSPECTOR</span><button className="tiny-icon-button"><MoreHorizontal size={16} /></button></div>
           {selectedObject ? <>
@@ -445,7 +533,24 @@ function Editor({ project, notice, onNotice, onChange, onSave, onBack }: {
                 changeObject(selectedObject.id, { animations: [...(selectedObject.animations ?? []), animation] });
               }}><Plus size={13} /> Add animation</button>
             </InspectorSection>}
-            <button className="add-component-button" onClick={() => onNotice("Component registry is part of the next editor phase.")}><Plus size={14} /> Add component</button>
+            <InspectorSection title="Gemini NPC AI" icon={<Bot size={13} />}>
+              <label className="property-row"><span>Enable NPC AI</span><input type="checkbox" checked={selectedObject.npcAi?.enabled ?? false} onChange={(event) => changeObject(selectedObject.id, {
+                npcAi: {
+                  enabled: event.target.checked,
+                  provider: "gemini",
+                  personality: selectedObject.npcAi?.personality ?? "Mysterious and unsettling",
+                  greeting: selectedObject.npcAi?.greeting ?? "Don't go into the woods.",
+                  knowledge: selectedObject.npcAi?.knowledge ?? "The cabin, the missing hikers, and the forest.",
+                  voiceMode: selectedObject.npcAi?.voiceMode ?? "text",
+                },
+              })} /></label>
+              {selectedObject.npcAi && <>
+                <label className="npc-field"><span>Personality</span><input value={selectedObject.npcAi.personality} onChange={(event) => changeObject(selectedObject.id, { npcAi: { ...selectedObject.npcAi!, personality: event.target.value } })} /></label>
+                <label className="npc-field"><span>Knowledge</span><textarea rows={2} value={selectedObject.npcAi.knowledge} onChange={(event) => changeObject(selectedObject.id, { npcAi: { ...selectedObject.npcAi!, knowledge: event.target.value } })} /></label>
+                <label className="npc-field"><span>Greeting / dialogue</span><textarea rows={3} value={selectedObject.npcAi.greeting} onChange={(event) => changeObject(selectedObject.id, { npcAi: { ...selectedObject.npcAi!, greeting: event.target.value } })} /></label>
+                <button className="generate-npc-button" disabled={aiBusy} onClick={() => void generateNpcDialogue()}><WandSparkles size={13} /> Generate dialogue with Gemini</button>
+              </>}
+            </InspectorSection>
           </> : <div className="no-selection"><Box size={22} /><span>Select an object to inspect its properties.</span></div>}
         </aside>
       </div>

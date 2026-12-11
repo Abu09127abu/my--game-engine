@@ -10,6 +10,15 @@ export interface ModelAnimation {
   enabled: boolean;
 }
 
+export interface NpcAIConfig {
+  enabled: boolean;
+  provider: "gemini";
+  personality: string;
+  greeting: string;
+  knowledge: string;
+  voiceMode: "text" | "text-and-voice";
+}
+
 export interface SceneObject {
   id: string;
   name: string;
@@ -22,6 +31,7 @@ export interface SceneObject {
   modelUrl?: string;
   modelName?: string;
   animations?: ModelAnimation[];
+  npcAi?: NpcAIConfig;
 }
 
 export interface Project {
